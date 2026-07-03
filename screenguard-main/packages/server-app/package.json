@@ -1,0 +1,93 @@
+{
+  "name": "@screenguard/server-app",
+  "version": "2.0.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "dev": "node src/index.js",
+    "start": "node src/index.js",
+    "electron": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "config": "^3.3.12",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "express-ws": "^5.0.2",
+    "archiver": "^7.0.1",
+    "jsonwebtoken": "^9.0.2",
+    "morgan": "^1.10.0",
+    "multer": "^1.4.5-lts.2",
+    "mysql2": "^3.11.3",
+    "node-media-server": "^4.2.4",
+    "sequelize": "^6.37.3",
+    "systeminformation": "^5.27.11",
+    "winston": "^3.18.3",
+    "winston-daily-rotate-file": "^5.0.0"
+  },
+  "devDependencies": {
+    "electron": "30.5.1",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.screenguard.server",
+    "productName": "ScreenGuard服务端",
+    "artifactName": "ScreenGuard服务端-Setup-${version}.${ext}",
+    "npmRebuild": false,
+    "directories": {
+      "output": "../../build/installers/server"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "assets/**/*",
+      "src/**/*",
+      "sql/**/*",
+      "admin-web/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../../config/default.json",
+        "to": "config/default.json"
+      },
+      {
+        "from": "../../.local/win32-x64/ffmpeg.exe",
+        "to": "ffmpeg/ffmpeg.exe"
+      },
+      {
+        "from": "native/wgc-capture/bin/Release/net8.0/win-x64/publish",
+        "to": "native/wgc-capture",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "sql/init.sql",
+        "to": "sql/init.sql"
+      },
+      {
+        "from": "scripts/capture-window.ps1",
+        "to": "scripts/capture-window.ps1"
+      },
+      {
+        "from": "../../scripts/windows/Init-ScreenGuard-Database.ps1",
+        "to": "tools/Init-ScreenGuard-Database.ps1"
+      },
+      {
+        "from": "../../scripts/windows/ScreenGuard-Preflight.ps1",
+        "to": "tools/ScreenGuard-Preflight.ps1"
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

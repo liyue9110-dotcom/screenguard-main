@@ -1,0 +1,44 @@
+{
+  "server": {
+    "host": "0.0.0.0",
+    "apiPort": 3000,
+    "rtmpPort": 1935,
+    "httpFlvPort": 8000
+  },
+  "client": {
+    "serverHost": "127.0.0.1"
+  },
+  "database": {
+    "host": "localhost",
+    "port": 3306,
+    "user": "screenguard",
+    "password": "sg_dev_2026",
+    "database": "screenguard"
+  },
+  "auth": {
+    "jwtSecret": "sg-jwt-secret-change-in-production",
+    "tokenExpiry": "30m",
+    "adminSecret": "sg-admin-secret-change-in-production",
+    "heartbeatTimeoutSec": 30,
+    "heartbeatCheckIntervalSec": 10
+  },
+  "host": {
+    "secret": "sg-host-secret-change-in-production",
+    "tokenExpiry": "30m"
+  },
+  "capture": {
+    "defaultFps": 15,
+    "defaultBitrate": 1500,
+    "defaultResolution": "1280x720"
+  },
+  "webrtc": {
+    "iceServers": [
+      { "urls": "stun:stun.l.google.com:19302" }
+    ]
+  },
+  "security": {
+    "cameraSnapshotInterval": 300,
+    "screenshotDetectionEnabled": true,
+    "recordingDetectionEnabled": true
+  }
+}

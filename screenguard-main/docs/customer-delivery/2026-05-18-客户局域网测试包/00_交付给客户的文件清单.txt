@@ -1,0 +1,28 @@
+ScreenGuard 局域网测试交付文件清单（2026-05-18）
+
+请发给客户：
+1. ScreenGuard服务端-Setup-2.0.0.exe
+   本机路径：/Users/demon/Documents/New project/screenguard/build/installers/server/ScreenGuard服务端-Setup-2.0.0.exe
+
+2. ScreenGuard客户端-Setup-2.0.0.exe
+   本机路径：/Users/demon/Documents/New project/screenguard/build/installers/client/ScreenGuard客户端-Setup-2.0.0.exe
+
+3. ScreenGuard-Preflight.ps1
+   本机路径：/Users/demon/Documents/New project/screenguard/scripts/windows/ScreenGuard-Preflight.ps1
+
+4. Init-ScreenGuard-Database.ps1
+   本机路径：/Users/demon/Documents/New project/screenguard/scripts/windows/Init-ScreenGuard-Database.ps1
+
+5. init.sql
+   本机路径：/Users/demon/Documents/New project/screenguard/packages/server-app/sql/init.sql
+
+6. 01_前置安装清单_客户版.docx
+   本机路径：/Users/demon/Documents/New project/screenguard/docs/customer-delivery/2026-05-18-客户局域网测试包/01_前置安装清单_客户版.docx
+
+7. 02_ScreenGuard_客户局域网测试操作手册_2026-05-18.docx
+   本机路径：/Users/demon/Documents/New project/screenguard/docs/customer-delivery/2026-05-18-客户局域网测试包/02_ScreenGuard_客户局域网测试操作手册_2026-05-18.docx
+
+第三方必装软件：
+- 服务端电脑需要安装 MySQL Server 8.0.x。
+- MySQL 官方下载：https://dev.mysql.com/downloads/installer/
+- 客户端电脑不需要安装 MySQL、Node.js、Git、Python、FFmpeg。

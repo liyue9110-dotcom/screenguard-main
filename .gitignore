@@ -1,0 +1,29 @@
+# Temp / Logs / Dependencies
+%TEMP%/
+.trae/
+.vscode/
+_temp_asar_extract/
+*.log
+*.err
+node_modules/
+.node_modules/
+asar-test/
+local-mirror/
+
+# Binaries
+7zr.exe
+*.exe
+*.exe.blockmap
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Electron
+.electron-builder-cache/
+.electron-cache/
+.electron-userdata/
+.local/
+
+# Debug
+debug.log

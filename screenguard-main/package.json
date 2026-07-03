@@ -1,0 +1,33 @@
+{
+  "name": "screenguard",
+  "version": "2.0.0",
+  "private": true,
+  "description": "ScreenGuard V2 monorepo",
+  "workspaces": [
+    "packages/server-app",
+    "packages/client-app",
+    "packages/admin-web",
+    "packages/smoke-test"
+  ],
+  "scripts": {
+    "dev:server": "bash scripts/dev-server.sh",
+    "dev:client": "bash scripts/dev-client.sh",
+    "dev:admin": "bash scripts/dev-admin.sh",
+    "init-db": "node scripts/init-db.js",
+    "build:admin": "npm --workspace @screenguard/admin-web run build",
+    "prepare:admin-static": "node scripts/prepare-admin-static.js",
+    "checksum:installers": "node scripts/checksum-installers.js",
+    "pack:server": "bash scripts/pack-server.sh",
+    "pack:client": "bash scripts/pack-client.sh",
+    "pack:all": "npm run pack:server && npm run pack:client && npm run checksum:installers",
+    "smoke-test": "npm --workspace @screenguard/smoke-test run smoke-test",
+    "smoke-test:list": "npm --workspace @screenguard/smoke-test run smoke-test:list",
+    "smoke-test:api": "npm --workspace @screenguard/smoke-test run smoke-test:api",
+    "smoke-test:webrtc": "npm --workspace @screenguard/smoke-test run smoke-test:webrtc",
+    "smoke-test:ui": "npm --workspace @screenguard/smoke-test run smoke-test:ui",
+    "smoke-test:report": "npm --workspace @screenguard/smoke-test run smoke-test:report"
+  },
+  "devDependencies": {
+    "7zip-bin": "^5.2.0"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "apiBase": "http://127.0.0.1:3000",
+  "adminKey": "sg-admin-secret-change-in",
+  "defaultValidLicenseKey": "SG-TEST-AAAA-0001",
+  "defaultInvalidLicenseKey": "SG-INVALID-XXXX-XXXX",
+  "defaultDeviceId": "smoke-test-device"
+}

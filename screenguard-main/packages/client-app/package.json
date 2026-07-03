@@ -1,0 +1,58 @@
+{
+  "name": "@screenguard/client-app",
+  "version": "2.0.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "dev": "electron .",
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "flv.js": "^1.6.2",
+    "systeminformation": "^5.27.11"
+  },
+  "devDependencies": {
+    "electron": "30.5.1",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.screenguard.client",
+    "productName": "ScreenGuard客户端",
+    "artifactName": "ScreenGuard客户端-Setup-${version}.${ext}",
+    "npmRebuild": false,
+    "directories": {
+      "output": "D:/ScreenGurad-installers/client"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "assets/**/*",
+      "src/**/*",
+      "package.json",
+      "node_modules/flv.js/dist/**/*",
+      "node_modules/archiver/**/*",
+      "node_modules/systeminformation/**/*",
+      "node_modules/systeminformation/lib/**/*",
+      "node_modules/systeminformation/lib/commands/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "build/client-default.json",
+        "to": "config/default.json"
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

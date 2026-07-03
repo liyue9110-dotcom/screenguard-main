@@ -1,0 +1,83 @@
+# ----- Node / npm -----
+node_modules/
+packages/*/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ----- Build outputs -----
+# 根 build/ 是 electron-builder 的安装包输出（.exe / win-unpacked / build log）
+# 必须屏蔽。
+build/
+# packages/*/dist/ 是各子包前端构建产物，屏蔽。
+packages/*/dist/
+# packages/server-app/admin-web/ 是 admin 静态资源构建产物
+# （由 scripts/prepare-admin-static.js 从 packages/admin-web/dist/ 拷贝过来）
+packages/server-app/admin-web/
+# packages/*/build/ 里有 NSIS 模板 installer.nsh 模板，**不能**屏蔽整个目录。
+# 我们用 !packages/*/build/installer.nsh 反白保护它，其它文件都屏蔽。
+packages/*/build/*
+!packages/*/build/installer.nsh
+!packages/*/build/client-default.json
+# .NET native (wgc-capture) 的构建产物
+packages/server-app/native/wgc-capture/bin/
+packages/server-app/native/wgc-capture/obj/
+*.tsbuildinfo
+
+# ----- Logs (任何位置的日志都不入仓) -----
+*.log
+logs/
+packages/*/logs/
+
+# ----- Electron runtime data (userData / cache / sessions / DB) -----
+.electron-userdata/
+packages/*/.electron-userdata/
+packages/*/shared_proto_db/
+packages/server-app/.data/
+packages/server-app/data/
+packages/client-app/data/
+packages/relay-server/uploads/
+
+# ----- Local-only files -----
+.local/
+.trae/
+# 临时测试脚本（这些是开发期脚本调试残留，不入仓）
+anim-test.*
+*.err
+debug.log
+client-app*.log
+client2-app*.log
+client-app-error.log
+client2-app-error.log
+# 注意：scripts/**/*.ps1 是仓库内**正式脚本**（Init-ScreenGuard-Database.ps1 等），
+# **不能**用 *.ps1 全屏蔽。仓库根目录的 .ps1 临时文件不入仓。
+/*.ps1
+
+# ----- OS / IDE -----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ----- Test artifacts -----
+coverage/
+playwright-report/
+test-results/
+.nyc_output/
+
+# ----- Installer outputs (在 D:\ScreenGurad-installers 或 build/installers 都屏蔽) ----
+# 注意：build/installer.nsh 模板本身需要入仓；这里只屏蔽 .exe / .blockmap / .yml / builder 临时目录
+*.exe
+*.exe.blockmap
+build/installer/builder-*.yml
+build/installer/cache/
+
+# ----- Misc -----
+*.pid
+*.seed
+.env
+.env.local
+.env.*.local

@@ -1,0 +1,20 @@
+{
+  "name": "@screenguard/smoke-test",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ScreenGuard smoke test suite",
+  "scripts": {
+    "smoke-test": "playwright test",
+    "smoke-test:list": "playwright test --list",
+    "smoke-test:api": "playwright test --project=api",
+    "smoke-test:webrtc": "playwright test --project=webrtc",
+    "smoke-test:ui": "playwright test --project=ui",
+    "smoke-test:report": "playwright show-report reports/html",
+    "smoke-test:install-browsers": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.54.2",
+    "axios": "^1.12.2",
+    "ws": "^8.18.3"
+  }
+}

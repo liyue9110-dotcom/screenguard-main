@@ -1,0 +1,2376 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ScreenGuard 客户端 V2</title>
+  <style>
+    :root {
+      --bg-1: #081420;
+      --bg-2: #102339;
+      --card: rgba(10, 23, 38, 0.88);
+      --stroke: rgba(130, 162, 198, 0.36);
+      --text: #e5f0ff;
+      --muted: #a8c0dd;
+      --ok: #34d399;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --accent: #38bdf8;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background: radial-gradient(1100px 700px at 100% 0%, #1e3f67 0%, var(--bg-2) 42%, var(--bg-1) 100%);
+    }
+
+    #app {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .titlebar {
+      height: 34px;
+      -webkit-app-region: drag;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px 0 12px;
+      border-bottom: 1px solid rgba(121, 160, 198, 0.25);
+      background: rgba(4, 10, 17, 0.55);
+    }
+
+    .tb-title {
+      font-size: 12px;
+      color: #cde3ff;
+      letter-spacing: 0.2px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tb-logo {
+      width: 68px;
+      height: 24px;
+      object-fit: contain;
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 5px;
+      padding: 2px;
+    }
+
+    .tb-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      -webkit-app-region: no-drag;
+    }
+
+    .tb-help,
+    .tb-window {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      background: linear-gradient(180deg, rgba(18, 72, 118, 0.68), rgba(11, 45, 74, 0.72));
+      color: #d2ebff;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .tb-window {
+      border-color: rgba(148, 163, 184, 0.5);
+      background: linear-gradient(180deg, rgba(28, 45, 68, 0.72), rgba(13, 28, 46, 0.76));
+      color: #dbeafe;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .tb-close {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      border: 1px solid rgba(248, 113, 113, 0.65);
+      background: linear-gradient(180deg, rgba(138, 36, 51, 0.72), rgba(96, 26, 38, 0.72));
+      color: #ffd8d8;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    .layout {
+      flex: 1;
+      overflow: auto;
+      max-width: 1180px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      gap: 12px;
+      align-content: start;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--stroke);
+      border-radius: 16px;
+      padding: 14px;
+      backdrop-filter: blur(10px);
+    }
+
+    .title { font-size: 18px; font-weight: 700; }
+    .sub { margin-top: 4px; font-size: 12px; color: var(--muted); }
+
+    .hero-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .hero-logo {
+      width: 148px;
+      height: 74px;
+      object-fit: contain;
+      background: #fff;
+      border-radius: 10px;
+      padding: 5px;
+      border: 1px solid rgba(130, 162, 198, 0.3);
+    }
+
+    .preflight-card {
+      display: grid;
+      grid-template-columns: minmax(240px, 0.9fr) minmax(0, 1.6fr);
+      gap: 16px;
+      align-items: stretch;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .preflight-brand {
+      padding: 22px 18px;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      text-align: center;
+      min-height: 280px;
+      background:
+        radial-gradient(circle at 22% 18%, rgba(56, 189, 248, 0.22), transparent 32%),
+        linear-gradient(160deg, rgba(13, 49, 83, 0.92), rgba(5, 18, 32, 0.94));
+      border-right: 1px solid rgba(130, 162, 198, 0.28);
+    }
+
+    .preflight-logo {
+      width: min(240px, 82%);
+      max-height: 152px;
+      object-fit: contain;
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.96);
+      padding: 12px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+    }
+
+    .preflight-company {
+      margin-top: 18px;
+      font-size: 20px;
+      font-weight: 800;
+      color: #f8fbff;
+      letter-spacing: 0.5px;
+    }
+
+    .preflight-company-en {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #b9d7f7;
+      letter-spacing: 0.7px;
+    }
+
+    .preflight-panel {
+      padding: 18px;
+      min-width: 0;
+    }
+
+    .steps {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .step-pill {
+      border: 1px solid var(--stroke);
+      border-radius: 999px;
+      font-size: 12px;
+      padding: 6px 10px;
+      color: #d4e8ff;
+      background: rgba(9, 23, 38, 0.9);
+    }
+
+    .step-pill.active {
+      border-color: var(--accent);
+      color: #ebf7ff;
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25) inset;
+    }
+
+    .hidden { display: none !important; }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+
+    label {
+      font-size: 12px;
+      color: var(--muted);
+      min-width: 76px;
+    }
+
+    input, textarea {
+      border: 1px solid var(--stroke);
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: rgba(7, 17, 28, 0.9);
+      color: var(--text);
+      min-width: 180px;
+      flex: 1;
+    }
+
+    button {
+      border: 1px solid rgba(128, 170, 210, 0.6);
+      border-radius: 10px;
+      padding: 8px 12px;
+      color: #e2f3ff;
+      background: #12395f;
+      cursor: pointer;
+    }
+
+    button.good { background: #0f5f4a; border-color: #34d399; }
+    button.warn { background: #6d4716; border-color: #f59e0b; }
+    button.danger { background: #622230; border-color: #ef4444; }
+    button.secondary { background: #1b2c44; }
+    button[disabled] { opacity: 0.5; cursor: not-allowed; }
+
+    .status-list {
+      margin-top: 10px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .status-item {
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      padding: 10px;
+      background: rgba(6, 16, 27, 0.82);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+    }
+
+    .tone-ok { color: var(--ok); }
+    .tone-warn { color: var(--warn); }
+    .tone-danger { color: var(--danger); }
+
+    .nda-box {
+      margin-top: 10px;
+      max-height: 220px;
+      overflow: auto;
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      padding: 10px;
+      background: rgba(6, 16, 27, 0.75);
+      font-size: 13px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+    }
+
+    .camera-wrap {
+      margin-top: 10px;
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      overflow: hidden;
+      min-height: 280px;
+      background: #020d18;
+      display: grid;
+      place-items: center;
+    }
+
+    .camera-wrap video,
+    .camera-wrap img {
+      width: 100%;
+      height: 100%;
+      min-height: 280px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .camera-empty {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 12px;
+    }
+
+    #stepPhoto.preflight-card {
+      grid-template-columns: minmax(220px, 0.78fr) minmax(0, 1.75fr);
+    }
+
+    #stepPhoto .preflight-brand {
+      min-height: 0;
+      padding: 18px 14px;
+    }
+
+    #stepPhoto .preflight-logo {
+      width: min(210px, 78%);
+      max-height: 128px;
+    }
+
+    #stepPhoto .preflight-panel {
+      display: flex;
+      min-height: 0;
+      flex-direction: column;
+    }
+
+    #stepPhoto .camera-wrap {
+      min-height: 170px;
+      height: min(34vh, 250px);
+    }
+
+    #stepPhoto .camera-wrap video,
+    #stepPhoto .camera-wrap img {
+      min-height: 170px;
+    }
+
+    #stepPhoto .photo-actions {
+      position: sticky;
+      bottom: 0;
+      z-index: 2;
+      padding: 8px 0 2px;
+      background: linear-gradient(180deg, rgba(10, 23, 38, 0), rgba(10, 23, 38, 0.96) 38%);
+    }
+
+    .viewer-grid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+
+    .video-wrap {
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      min-height: 380px;
+      overflow: hidden;
+      background: #020d18;
+      display: grid;
+      place-items: center;
+    }
+
+    #player {
+      width: 100%;
+      height: 100%;
+      min-height: 380px;
+      object-fit: contain;
+      display: none;
+    }
+
+    .meta {
+      margin-top: 10px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .incoming {
+      margin-top: 10px;
+      border: 1px solid rgba(245, 158, 11, 0.65);
+      border-radius: 12px;
+      background: rgba(94, 55, 16, 0.42);
+      padding: 10px;
+      display: none;
+    }
+
+    #logs {
+      margin-top: 8px;
+      max-height: 140px;
+      overflow: auto;
+      color: #b8d3f5;
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+
+	    @media (max-width: 980px) {
+	      .viewer-grid { grid-template-columns: 1fr; }
+	      .preflight-card { grid-template-columns: 1fr; }
+	      #stepPhoto.preflight-card { grid-template-columns: 1fr; }
+	      .preflight-brand {
+	        min-height: 210px;
+        border-right: 0;
+        border-bottom: 1px solid rgba(130, 162, 198, 0.28);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="titlebar">
+      <div class="tb-title">
+        <img class="tb-logo" src="./assets/yunzhi-logo.png" alt="云智电子科技有限公司" />
+        <span>ScreenGuard 客户端</span>
+      </div>
+      <div class="tb-tools">
+        <button id="exportDiagBtn" class="tb-help" title="导出诊断报告 (Ctrl+Alt+Shift+D)">诊</button>
+        <button id="minBtn" class="tb-window" title="最小化">−</button>
+        <button id="maxBtn" class="tb-window" title="最大化 / 还原">□</button>
+        <button id="closeBtn" class="tb-close">×</button>
+      </div>
+    </div>
+
+    <div class="layout">
+      <section class="card">
+        <div class="hero-brand">
+          <img class="hero-logo" src="./assets/yunzhi-logo.png" alt="云智电子科技有限公司" />
+          <div>
+            <div class="title">ScreenGuard 安全观看终端</div>
+            <div id="runtimeSub" class="sub">初始化中...</div>
+          </div>
+        </div>
+        <div id="steps" class="steps"></div>
+      </section>
+
+      <section id="stepHardware" class="card preflight-card">
+        <aside class="preflight-brand">
+          <img class="preflight-logo" src="./assets/yunzhi-logo.png" alt="云智电子科技有限公司" />
+          <div class="preflight-company">云智电子科技有限公司</div>
+          <div class="preflight-company-en">YUNZHI ELECTRONIC TECHNOLOGY CO., LTD</div>
+        </aside>
+        <div class="preflight-panel">
+          <div class="title">步骤1：硬件环境检测（TASK-10）</div>
+          <div class="sub">需检测喇叭、麦克风、摄像头，未检测到时仅提示，可继续下一步。</div>
+          <div class="status-list">
+            <div class="status-item"><span>外放喇叭</span><span id="hwSpeaker">检测中...</span></div>
+            <div class="status-item"><span>麦克风</span><span id="hwMic">检测中...</span></div>
+            <div class="status-item"><span>摄像头</span><span id="hwCamera">检测中...</span></div>
+          </div>
+          <div id="hardwareHint" class="meta">正在检测设备...</div>
+          <div class="row">
+            <button id="recheckHardwareBtn" class="secondary">重新检测</button>
+            <button id="toNdaBtn" class="good" disabled>下一步</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="stepNda" class="card preflight-card hidden">
+        <aside class="preflight-brand">
+          <img class="preflight-logo" src="./assets/yunzhi-logo.png" alt="云智电子科技有限公司" />
+          <div class="preflight-company">云智电子科技有限公司</div>
+          <div class="preflight-company-en">YUNZHI ELECTRONIC TECHNOLOGY CO., LTD</div>
+        </aside>
+        <div class="preflight-panel">
+          <div class="title">步骤2：保密条款签署（TASK-11）</div>
+          <div class="sub">请阅读并滚动到底部后勾选确认。</div>
+          <div id="ndaScroll" class="nda-box"></div>
+          <div class="row">
+            <label style="min-width: unset;">
+              <input id="ndaAgree" type="checkbox" disabled />
+              我已阅读并同意遵守以上保密条款
+            </label>
+          </div>
+          <div class="row">
+            <button id="backToHardwareBtn" class="secondary">上一步</button>
+            <button id="toLoginBtn" class="good" disabled>下一步</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="stepLogin" class="card preflight-card hidden">
+        <aside class="preflight-brand">
+          <img class="preflight-logo" src="./assets/yunzhi-logo.png" alt="云智电子科技有限公司" />
+          <div class="preflight-company">云智电子科技有限公司</div>
+          <div class="preflight-company-en">YUNZHI ELECTRONIC TECHNOLOGY CO., LTD</div>
+        </aside>
+        <div class="preflight-panel">
+          <div class="title">步骤3：License 登录（TASK-11）</div>
+          <div class="sub">请输入激活码，系统将自动绑定当前设备。</div>
+          <div id="boundLicenseRow" class="row hidden">
+            <label>已绑定</label>
+            <div id="boundLicenseText" class="meta" style="margin-top:0;flex:1;">-</div>
+            <button id="unbindLicenseBtn" class="secondary">手动解绑</button>
+          </div>
+          <div class="row">
+            <label for="licenseInput">License Key</label>
+            <input id="licenseInput" placeholder="SG-XXXX-XXXX-XXXX" />
+          </div>
+          <div class="row">
+            <label for="deviceInput">设备标识</label>
+            <input id="deviceInput" readonly />
+          </div>
+          <div id="loginHint" class="meta">未登录</div>
+          <div class="row">
+            <button id="backToNdaBtn" class="secondary">上一步</button>
+            <button id="loginBtn" class="good">登录并创建会话</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="stepPhoto" class="card preflight-card hidden">
+        <aside class="preflight-brand">
+          <img class="preflight-logo" src="./assets/yunzhi-logo.png" alt="云智电子科技有限公司" />
+          <div class="preflight-company">云智电子科技有限公司</div>
+          <div class="preflight-company-en">YUNZHI ELECTRONIC TECHNOLOGY CO., LTD</div>
+        </aside>
+        <div class="preflight-panel">
+          <div class="title">步骤4：拍照确认（TASK-11）</div>
+          <div class="sub">请确保面部清晰可见，拍照后3秒自动确认，也可手动确认/重拍。</div>
+          <div class="camera-wrap">
+            <video id="photoVideo" autoplay muted playsinline class="hidden"></video>
+            <img id="photoPreview" alt="photo-preview" class="hidden" />
+            <div id="photoEmpty" class="camera-empty">正在初始化摄像头...</div>
+          </div>
+          <div id="photoHint" class="meta">等待拍照</div>
+          <div class="row photo-actions">
+            <button id="captureBtn" class="warn">拍照确认</button>
+            <button id="confirmPhotoBtn" class="good hidden">确认上传</button>
+            <button id="retakeBtn" class="secondary hidden">重拍</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="stepViewer" class="card hidden">
+        <div class="title">步骤5：观看与对讲（TASK-12 / 13）</div>
+        <div class="sub">观看主画面、语音对讲、安全检测、摄像头回传。</div>
+        <div class="viewer-grid">
+          <div>
+            <div class="row">
+              <label for="streamUrl">流地址</label>
+              <input id="streamUrl" />
+            </div>
+            <div class="video-wrap">
+              <video id="player" autoplay muted controls playsinline></video>
+              <div id="playerPlaceholder" class="camera-empty">等待画面连接...</div>
+            </div>
+            <div id="viewerMeta" class="meta">连接状态：待机</div>
+            <div class="row">
+              <button id="playBtn" class="good">开始播放</button>
+              <button id="stopPlayBtn" class="danger">停止播放</button>
+            </div>
+          </div>
+          <div>
+            <div class="row">
+              <label for="sessionInput">会话ID</label>
+              <input id="sessionInput" />
+            </div>
+            <div class="row">
+              <button id="callBtn">呼叫服务端</button>
+              <button id="muteBtn" class="secondary">静音</button>
+              <button id="hangupBtn" class="danger">挂断</button>
+            </div>
+            <div id="voiceState" class="meta">语音状态：待机</div>
+            <div id="incomingBox" class="incoming">
+              <div id="incomingText">服务端来电</div>
+              <div class="row">
+                <button id="acceptBtn" class="good">接听</button>
+                <button id="rejectBtn" class="danger">拒绝</button>
+              </div>
+            </div>
+            <div id="securityMeta" class="meta">安全状态：正常</div>
+            <audio id="remoteAudio" autoplay></audio>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="title">运行日志</div>
+        <div id="logs"></div>
+      </section>
+    </div>
+  </div>
+
+  <script src="../../node_modules/flv.js/dist/flv.min.js"></script>
+  <script>
+    const STEP_IDS = ["hardware", "nda", "login", "viewer"];
+    const FRIENDLY_LOGIN_ERROR = {
+      SESSION_ACTIVE_ON_OTHER_DEVICE:
+        "已在其他设备登录中，请先退出原设备后再试",
+      DEVICE_MISMATCH: "该 License 已绑定到其他设备，请联系管理员重置",
+      LICENSE_INACTIVE: "授权已被停用",
+      LICENSE_EXPIRED: "授权已过期",
+      TARGET_IP_NOT_ALLOWED: "当前设备 IP 不在服务端允许的客户端列表内",
+      IP_NOT_ALLOWED: "当前设备 IP 不在授权允许的范围内",
+      DEVICE_ID_REQUIRED: "请输入设备标识后再登录"
+    };
+    const SUSPICIOUS_PROCESSES = [
+      "obs64.exe", "obs32.exe", "obs.exe",
+      "bandicam.exe", "bdcam.exe",
+      "camrecorder.exe", "camtasia.exe",
+      "sharex.exe", "xsplit.core.exe",
+      "ev录屏.exe", "screenrecord.exe",
+      "obs", "screen studio", "quicktime player"
+    ];
+
+    const state = {
+      runtime: null,
+      step: "hardware",
+      ndaScrolledBottom: false,
+      ndaAgreed: false,
+      auth: null,
+      sessionId: null,
+      deviceId: "",
+      wsSignal: null,
+      peer: null,
+      cameraPeer: null,
+      cameraPendingCandidates: [],
+      cameraRealtimeStarted: false,
+      cameraRealtimeStarting: false,
+      cameraRealtimeRetryTimer: null,
+      localAudioStream: null,
+      cameraStream: null,
+      cameraCaptureVideo: null,
+      cameraLiveFrameTimer: null,
+      cameraRecording: null,
+      cameraRecordingUploads: [],
+      photoDataUrl: null,
+      autoConfirmTimer: null,
+      isMuted: false,
+      callStartedAt: null,
+      activeSessionId: null,
+      incomingSessionId: null,
+      flvPlayer: null,
+      screenPeer: null,
+      screenPendingCandidates: [],
+      screenStreamActive: false,
+      reconnectTimer: null,
+      firstFrameTimer: null,
+      streamStatsTimer: null,
+      lastFlvStatsLogAt: 0,
+      viewerSlotOccupied: false,
+      wasHiddenAt: 0,
+      playerEventBound: false,
+      tokenRefreshTimer: null,
+      heartbeatTimer: null,
+      sessionLogoutSent: false,
+      recordingScanTimer: null,
+      cameraMonitorTimer: null,
+      snapshotTimer: null,
+      licenseBinding: null,
+      removeSecurityListener: null
+    };
+    const LICENSE_STORAGE_KEY = "sg_license_binding_v1";
+    const clientBridge = window.screenGuardClient;
+
+    const $ = (id) => document.getElementById(id);
+    const runtimeSub = $("runtimeSub");
+    const stepsContainer = $("steps");
+    const logs = $("logs");
+    const viewerMeta = $("viewerMeta");
+    const securityMeta = $("securityMeta");
+    const voiceState = $("voiceState");
+    const incomingBox = $("incomingBox");
+    const incomingText = $("incomingText");
+    const photoVideo = $("photoVideo");
+    const photoPreview = $("photoPreview");
+    const photoEmpty = $("photoEmpty");
+    const photoHint = $("photoHint");
+
+    const stepNodes = {
+      hardware: $("stepHardware"),
+      nda: $("stepNda"),
+      login: $("stepLogin"),
+      photo: $("stepPhoto"),
+      viewer: $("stepViewer")
+    };
+
+    function addLog(message) {
+      const ts = new Date().toLocaleTimeString();
+      logs.textContent = `[${ts}] ${message}\n` + logs.textContent;
+    }
+
+    async function exportDiagnosticReport() {
+      if (!clientBridge?.exportDiagnosticReport) {
+        addLog("导出失败：客户端桥接未就绪");
+        return;
+      }
+      try {
+        addLog("正在生成诊断报告，请稍候...");
+        const result = await clientBridge.exportDiagnosticReport();
+        if (!result) {
+          addLog("导出已取消");
+          return;
+        }
+        const sizeMb = (Number(result.size || 0) / 1024 / 1024).toFixed(2);
+        addLog(`诊断报告已导出: ${result.filePath} (${sizeMb}MB, ${result.strategy})`);
+      } catch (error) {
+        addLog(`导出诊断报告失败: ${error.message}`);
+      }
+    }
+
+    function maskLicenseKey(key = "") {
+      const val = String(key || "");
+      const parts = val.split("-");
+      if (parts.length >= 4 && parts[0] === "SG") {
+        return `${parts[0]}-${parts[1]}-***-${parts[parts.length - 1]}`;
+      }
+      if (!val) return "-";
+      if (val.length < 10) return "***";
+      return `${val.slice(0, 6)}***${val.slice(-4)}`;
+    }
+
+    function normalizeSavedBinding(value) {
+      if (!value || typeof value !== "object") return null;
+      const licenseKey = String(value.licenseKey || "").trim().toUpperCase();
+      const deviceId = String(value.deviceId || "").trim();
+      if (!/^SG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(licenseKey) || !deviceId) return null;
+      return {
+        licenseKey,
+        deviceId,
+        updatedAt: value.updatedAt || new Date().toISOString()
+      };
+    }
+
+    function readLocalBinding() {
+      try {
+        const raw = localStorage.getItem(LICENSE_STORAGE_KEY);
+        if (!raw) return null;
+        return normalizeSavedBinding(JSON.parse(raw));
+      } catch (_error) {
+        return null;
+      }
+    }
+
+    function writeLocalBinding(binding) {
+      localStorage.setItem(
+        LICENSE_STORAGE_KEY,
+        JSON.stringify(binding)
+      );
+    }
+
+    function readSavedBinding() {
+      return state.licenseBinding || readLocalBinding();
+    }
+
+    function isLegacyHashDeviceId(value) {
+      return /^client-\d+$/.test(String(value || ""));
+    }
+
+    async function loadPersistentIdentity() {
+      const localBinding = readLocalBinding();
+      const uniqueDeviceId = ensureUniqueDeviceId();
+      const fallbackDeviceId = localBinding?.deviceId || uniqueDeviceId;
+      let persisted = null;
+      try {
+        persisted = await clientBridge.getClientState?.({ fallbackDeviceId });
+      } catch (error) {
+        addLog(`读取本机 License 绑定失败，使用本地缓存: ${error.message}`);
+      }
+
+      // Migrate away from the old machine-hash device id so two clients on
+      // the same machine don't collide the single-viewer slot.
+      const persistedDeviceId = persisted?.deviceId;
+      let resolvedDeviceId = uniqueDeviceId;
+      if (persistedDeviceId) {
+        if (isLegacyHashDeviceId(persistedDeviceId)) {
+          // fall through to the freshly generated uniqueDeviceId
+        } else {
+          resolvedDeviceId = persistedDeviceId;
+        }
+      } else if (localBinding?.deviceId && !isLegacyHashDeviceId(localBinding.deviceId)) {
+        resolvedDeviceId = localBinding.deviceId;
+      }
+      state.deviceId = String(resolvedDeviceId);
+      if (state.deviceId !== persistedDeviceId) {
+        try {
+          await clientBridge.saveClientState?.({ deviceId: state.deviceId, licenseBinding: persisted?.licenseBinding || null });
+        } catch (_error) { /* ignore */ }
+      }
+      const mainBinding = normalizeSavedBinding(persisted?.licenseBinding);
+      state.licenseBinding = mainBinding || localBinding || null;
+
+      if (state.licenseBinding) {
+        writeLocalBinding(state.licenseBinding);
+        if (!mainBinding) {
+          try {
+            await clientBridge.saveLicenseBinding?.(state.licenseBinding);
+          } catch (error) {
+            addLog(`迁移本机 License 绑定失败: ${error.message}`);
+          }
+        }
+      }
+    }
+
+    async function saveBinding({ licenseKey, deviceId }) {
+      const binding = {
+        licenseKey,
+        deviceId,
+        updatedAt: new Date().toISOString()
+      };
+      state.licenseBinding = binding;
+      writeLocalBinding(binding);
+      try {
+        await clientBridge.saveLicenseBinding?.(binding);
+      } catch (error) {
+        addLog(`保存本机 License 绑定失败: ${error.message}`);
+      }
+    }
+
+    async function clearBinding() {
+      state.licenseBinding = null;
+      localStorage.removeItem(LICENSE_STORAGE_KEY);
+      try {
+        await clientBridge.clearLicenseBinding?.();
+      } catch (error) {
+        addLog(`清除本机 License 绑定失败: ${error.message}`);
+      }
+    }
+
+    function renderBindingUI() {
+      const binding = readSavedBinding();
+      const row = $("boundLicenseRow");
+      const text = $("boundLicenseText");
+      const keyInput = $("licenseInput");
+      if (!binding || binding.deviceId !== state.deviceId) {
+        row.classList.add("hidden");
+        text.textContent = "-";
+        keyInput.readOnly = false;
+        keyInput.placeholder = "SG-XXXX-XXXX-XXXX";
+        return;
+      }
+      row.classList.remove("hidden");
+      text.textContent = `License: ${maskLicenseKey(binding.licenseKey)}（本机已绑定）`;
+      keyInput.value = binding.licenseKey;
+      keyInput.readOnly = true;
+    }
+
+    function wsUrlFromHttp(apiBase, pathname) {
+      const url = new URL(pathname, apiBase);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      return url.toString();
+    }
+
+    function formatDuration(seconds) {
+      const s = Math.max(0, Number(seconds || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = s % 60;
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+    }
+
+    function renderSteps() {
+      const labels = {
+        hardware: "1.硬件检测",
+        nda: "2.保密条款",
+        login: "3.License登录",
+        photo: "4.拍照确认",
+        viewer: "5.观看界面"
+      };
+      stepsContainer.innerHTML = STEP_IDS.map((id) => {
+        const cls = id === state.step ? "step-pill active" : "step-pill";
+        return `<div class="${cls}">${labels[id]}</div>`;
+      }).join("");
+      STEP_IDS.forEach((id) => {
+        stepNodes[id].classList.toggle("hidden", state.step !== id);
+      });
+    }
+
+    function setStep(id) {
+      state.step = id;
+      renderSteps();
+    }
+
+    const DEVICE_ID_STORAGE_KEY = "sg.client.deviceId.v1";
+    const DEVICE_ID_HASH_PREFIX = "h";
+    const DEVICE_ID_RANDOM_PREFIX = "r";
+
+    function hashDeviceFingerprint() {
+      const base = `${navigator.userAgent}|${navigator.language}|${screen.width}x${screen.height}`;
+      let hash = 0;
+      for (let i = 0; i < base.length; i += 1) hash = ((hash << 5) - hash + base.charCodeAt(i)) | 0;
+      return Math.abs(hash);
+    }
+
+    function generateRandomDeviceId() {
+      // 8-char base36 random suffix avoids collisions between multiple client
+      // instances (different user-data-dir) on the same machine.
+      const suffix = Math.floor(Math.random() * 0xffffffff).toString(36)
+        + Math.floor(Math.random() * 0xffffffff).toString(36);
+      return `${DEVICE_ID_RANDOM_PREFIX}-${suffix.slice(0, 12)}`;
+    }
+
+    function generateDeviceId() {
+      return `${DEVICE_ID_HASH_PREFIX}-${hashDeviceFingerprint()}`;
+    }
+
+    function loadPersistedDeviceId() {
+      try {
+        return window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+      } catch (_error) {
+        return null;
+      }
+    }
+
+    function persistDeviceId(deviceId) {
+      try {
+        window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, String(deviceId));
+      } catch (_error) {
+        // ignore
+      }
+    }
+
+    function ensureUniqueDeviceId() {
+      // Two client instances on the same machine produce identical hash
+      // fingerprints, which collides the single-viewer slot. Stamp a random
+      // suffix on first launch and persist it per user-data-dir.
+      const persisted = loadPersistedDeviceId();
+      if (persisted) return persisted;
+      const fresh = generateRandomDeviceId();
+      persistDeviceId(fresh);
+      return fresh;
+    }
+
+    function formatLicenseInput(value) {
+      const raw = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const normalized = raw.startsWith("SG") ? raw.slice(2) : raw;
+      const blocks = [];
+      for (let i = 0; i < normalized.length; i += 4) {
+        blocks.push(normalized.slice(i, i + 4));
+      }
+      return `SG-${blocks.join("-")}`.replace(/-$/, "");
+    }
+
+    function isLoopbackHost(host = "") {
+      return ["127.0.0.1", "localhost", "::1"].includes(String(host || "").toLowerCase());
+    }
+
+    function renderRuntimeStatus(runtime) {
+      const base = `API: ${runtime.apiBase} · FLV: ${runtime.flvBase}`;
+      runtimeSub.className = "sub";
+      if (runtime.discovery === "allowed") {
+        runtimeSub.className = "sub tone-ok";
+        runtimeSub.textContent = `${base} · 已发现并获服务端允许`;
+        return;
+      }
+
+      if (runtime.discovery === "tcp_scan") {
+        runtimeSub.className = "sub tone-ok";
+        runtimeSub.textContent = `${base} · 已通过同网段扫描找到服务端`;
+        addLog("UDP 自动发现未响应，但已通过 TCP 3000 扫描找到服务端；如果登录失败，请继续检查目标客户端IP清单。");
+        return;
+      }
+
+      if (runtime.discovery === "cached") {
+        runtimeSub.className = "sub tone-warn";
+        runtimeSub.textContent = `${base} · 自动发现失败，正在使用上次成功连接的服务端地址`;
+        addLog(`自动发现失败，已使用缓存服务端地址: ${runtime.serverHost}`);
+        return;
+      }
+
+      if (runtime.discovery === "denied") {
+        runtimeSub.className = "sub tone-danger";
+        runtimeSub.textContent = `${base} · 已发现服务端，但本机 IP 未在服务端目标客户端清单`;
+        addLog(`服务端拒绝本机IP，请在服务端目标客户端分配中加入: ${(runtime.localIpv4s || []).join(", ") || "本机IP"}`);
+        return;
+      }
+
+      if (isLoopbackHost(runtime.configServerHost)) {
+        runtimeSub.className = "sub tone-warn";
+        runtimeSub.textContent = `${base} · 未发现服务端，当前回退到本机地址`;
+        addLog("未发现服务端；异机测试请确认服务端已永久保存本机IP、防火墙放行 UDP 39200/TCP 3000/8000。");
+        return;
+      }
+
+      runtimeSub.className = "sub tone-warn";
+      runtimeSub.textContent = `${base} · 未发现局域网服务端，使用安装配置地址`;
+      addLog(`未发现局域网服务端，正在使用配置地址: ${runtime.configServerHost}`);
+    }
+
+    async function fetchApi(path, init = {}, withAuth = false) {
+      const headers = new Headers(init.headers || {});
+      if (!(init.body instanceof FormData)) {
+        headers.set("Content-Type", "application/json");
+      }
+      if (withAuth && state.auth?.token) headers.set("Authorization", `Bearer ${state.auth.token}`);
+
+      let response;
+      try {
+        response = await fetch(new URL(path, state.runtime.apiBase), {
+          ...init,
+          headers
+        });
+      } catch (error) {
+        const err = new Error(`服务端不可达：${state.runtime.apiBase}`);
+        err.payload = { code: "SERVER_UNREACHABLE", detail: error.message };
+        throw err;
+      }
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const err = new Error(data.message || data.code || `${response.status} ${response.statusText}`);
+        err.payload = data;
+        throw err;
+      }
+      return data;
+    }
+
+    async function checkHardware() {
+      let devices = [];
+      try {
+        devices = await navigator.mediaDevices.enumerateDevices();
+      } catch (error) {
+        addLog(`枚举设备失败: ${error.message}`);
+      }
+      const result = {
+        speaker: devices.some((d) => d.kind === "audiooutput" && d.deviceId),
+        microphone: devices.some((d) => d.kind === "audioinput" && d.deviceId),
+        camera: devices.some((d) => d.kind === "videoinput" && d.deviceId)
+      };
+
+      const map = [
+        ["hwSpeaker", result.speaker],
+        ["hwMic", result.microphone],
+        ["hwCamera", result.camera]
+      ];
+      map.forEach(([id, ok]) => {
+        const node = $(id);
+        node.textContent = ok ? "✅ 已检测到" : "❌ 未检测到";
+        node.className = ok ? "tone-ok" : "tone-warn";
+      });
+
+      const hint = $("hardwareHint");
+      const miss = [
+        !result.speaker ? "喇叭" : null,
+        !result.microphone ? "麦克风" : null,
+        !result.camera ? "摄像头" : null
+      ].filter(Boolean);
+      if (miss.length === 0) {
+        hint.className = "meta tone-ok";
+        hint.textContent = "检测通过，可以进入下一步。";
+      } else {
+        hint.className = "meta tone-warn";
+        hint.textContent = `提醒：未检测到 ${miss.join("、")}，可继续进行后续步骤。`;
+      }
+      $("toNdaBtn").disabled = false;
+      return { ...result, allPass: miss.length === 0 };
+    }
+
+    async function setupNdaText() {
+      let policy = null;
+      try {
+        policy = await fetchApi("/api/nda-policy", { method: "GET" });
+      } catch (_error) {
+        policy = null;
+      }
+      const text = policy?.text || `云智天枢远程调阅系统授权用户同意条款\n\n在使用我方软件调阅、查看监控视频及相关数据前，请您仔细阅读以下条款。您点击“确认”或实际使用本软件调阅视频，即视为已充分阅读、理解并自愿接受本条款全部内容，并承诺严格遵守。\n\n一、使用与授权范围\n\n1. 您仅可在授权期限、授权区域、授权用途内，通过我方授权调阅对应监控视频、录像、截图及相关数据。\n2. 授权完成后严禁转借、共享、泄露给任何第三方。\n3. 仅限在我方完成检查后的设备上使用，不得使用未经许可的设备、工具登录或调阅。\n\n二、保密及禁止行为\n\n您承诺在使用过程中严格遵守保密义务，不得实施以下行为：\n\n1. 不得对监控画面进行截图、拍照、录屏、下载、存储、导出、转发、打印；\n2. 不得向任何无关人员展示、泄露、传播监控内容、点位信息、系统信息及视频数据；\n3. 不得破解、篡改、反编译、绕过权限或违规操作本软件及监控系统；\n4. 不得伪造、剪辑、删改监控视频，不得利用视频信息侵犯他人隐私、名誉及合法权益；\n5. 不得将调阅的视频及信息用于授权用途以外的任何场景，包括但不限于纠纷传播、商业使用、网络发布等。\n\n三、责任与违约\n\n1. 因您违规操作、擅自泄露或传播监控信息所造成的一切法律责任、经济损失、名誉损害，均由您自行承担。\n2. 我方有权在您违反本条款时，立即暂停或关闭您的调阅权限，并保留追究相应责任的权利。\n3. 如因您的行为给我方或第三方造成损失，我方有权依法要求赔偿。\n\n四、其他\n\n1. 我方对监控数据及软件系统享有全部合法权利，仅为您提供调阅服务，不承担因您个人违规使用产生的任何后果。\n2. 本条款自您点击“同意”之日起生效，直至您的调阅权限终止。`;
+      const box = $("ndaScroll");
+      box.textContent = text;
+      const documentUrl = policy?.document_url || policy?.pdf_url;
+      if (documentUrl) {
+        const policyUrl = new URL(documentUrl, state.runtime.apiBase).toString();
+        const typeLabel = policy?.document_type ? policy.document_type.toUpperCase() : "文件";
+        const link = document.createElement("div");
+        link.style.marginTop = "8px";
+        link.innerHTML = `<a href="${policyUrl}" target="_blank" rel="noreferrer">查看${typeLabel}版条款（最新）</a>`;
+        box.appendChild(link);
+      }
+      box.addEventListener("scroll", () => {
+        const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
+        if (nearBottom && !state.ndaScrolledBottom) {
+          state.ndaScrolledBottom = true;
+          $("ndaAgree").disabled = false;
+          addLog("保密条款已滚动到底，可勾选同意。");
+        }
+      });
+      if (box.scrollHeight <= box.clientHeight + 4 && !state.ndaScrolledBottom) {
+        state.ndaScrolledBottom = true;
+        $("ndaAgree").disabled = false;
+      }
+
+      $("ndaAgree").addEventListener("change", (event) => {
+        state.ndaAgreed = !!event.target.checked;
+        $("toLoginBtn").disabled = !state.ndaAgreed;
+      });
+    }
+
+    async function ensureCameraStream() {
+      if (state.cameraStream) return state.cameraStream;
+      state.cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: false
+      });
+      return state.cameraStream;
+    }
+
+    async function setupPhotoCamera() {
+      try {
+        const stream = await ensureCameraStream();
+        photoVideo.srcObject = stream;
+        photoVideo.classList.remove("hidden");
+        photoPreview.classList.add("hidden");
+        photoEmpty.classList.add("hidden");
+        photoHint.className = "meta tone-ok";
+        photoHint.textContent = "摄像头已就绪，请点击拍照确认。";
+      } catch (error) {
+        photoHint.className = "meta tone-danger";
+        photoHint.textContent = `摄像头打开失败: ${error.message}`;
+        photoEmpty.classList.remove("hidden");
+      }
+    }
+
+    function dataUrlToBlob(dataUrl) {
+      const [meta, content] = dataUrl.split(",");
+      const mime = /data:(.*?);base64/.exec(meta)?.[1] || "image/jpeg";
+      const binary = atob(content);
+      const buffer = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) buffer[i] = binary.charCodeAt(i);
+      return new Blob([buffer], { type: mime });
+    }
+
+    async function getCameraCaptureVideo() {
+      const stream = await ensureCameraStream();
+      if (!state.cameraCaptureVideo) {
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.autoplay = true;
+        video.style.position = "fixed";
+        video.style.left = "-9999px";
+        video.style.top = "-9999px";
+        video.style.width = "1px";
+        video.style.height = "1px";
+        document.body.appendChild(video);
+        state.cameraCaptureVideo = video;
+      }
+      if (state.cameraCaptureVideo.srcObject !== stream) {
+        state.cameraCaptureVideo.srcObject = stream;
+      }
+      if (state.cameraCaptureVideo.paused) {
+        await state.cameraCaptureVideo.play();
+      }
+      if (!state.cameraCaptureVideo.videoWidth || !state.cameraCaptureVideo.videoHeight) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 1200);
+          state.cameraCaptureVideo.addEventListener("loadedmetadata", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
+      }
+      return state.cameraCaptureVideo;
+    }
+
+    async function captureCameraBlob({ width = 640, height = 360, quality = 0.72 } = {}) {
+      const video = await getCameraCaptureVideo();
+      const naturalWidth = video.videoWidth || width;
+      const naturalHeight = video.videoHeight || height;
+      const ratio = Math.min(width / naturalWidth, height / naturalHeight, 1);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(naturalWidth * ratio));
+      canvas.height = Math.max(1, Math.round(naturalHeight * ratio));
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    }
+
+    function getSupportedRecordingMimeType() {
+      const candidates = [
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ];
+      if (!window.MediaRecorder) return "";
+      return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+    }
+
+    function capturePhotoFrame() {
+      if (!photoVideo.srcObject) throw new Error("摄像头未就绪");
+      const width = photoVideo.videoWidth || 1280;
+      const height = photoVideo.videoHeight || 720;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").drawImage(photoVideo, 0, 0, width, height);
+      return canvas.toDataURL("image/jpeg", 0.9);
+    }
+
+    async function uploadLoginPhoto() {
+      if (!state.photoDataUrl || !state.sessionId) throw new Error("拍照数据或会话不存在");
+      const form = new FormData();
+      form.append("session_id", String(state.sessionId));
+      form.append("file", dataUrlToBlob(state.photoDataUrl), `${state.sessionId}.jpg`);
+      await fetchApi("/api/security/login-photo", { method: "POST", body: form }, true);
+      photoHint.className = "meta tone-ok";
+      photoHint.textContent = "拍照上传成功，正在进入观看界面...";
+      setTimeout(() => {
+        setStep("viewer");
+        enterViewer();
+      }, 600);
+    }
+
+    async function loginAndCreateSession() {
+      const keyInput = $("licenseInput");
+      const saved = readSavedBinding();
+      const inputRaw = keyInput.value.trim();
+      const licenseKey = formatLicenseInput(inputRaw || (saved?.deviceId === state.deviceId ? saved.licenseKey : ""));
+      keyInput.value = licenseKey;
+
+      if (!/^SG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(licenseKey)) {
+        $("loginHint").className = "meta tone-danger";
+        $("loginHint").textContent = "激活码格式不正确";
+        return;
+      }
+
+      const deviceId = state.deviceId;
+      $("deviceInput").value = deviceId;
+
+      try {
+        const currentApiHost = new URL(state.runtime.apiBase).hostname;
+        if (isLoopbackHost(currentApiHost) && state.runtime.discovery === "not_found") {
+          state.runtime = await clientBridge.getRuntime();
+          renderRuntimeStatus(state.runtime);
+        }
+        const login = await fetchApi("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            licenseKey,
+            deviceId,
+            deviceInfo: {
+              userAgent: navigator.userAgent,
+              platform: navigator.platform
+            }
+          })
+        });
+
+        state.auth = login;
+        await saveBinding({ licenseKey, deviceId });
+        renderBindingUI();
+        const session = await fetchApi("/api/sessions", {
+          method: "POST",
+          body: JSON.stringify({
+            device_info: {
+              deviceId,
+              userAgent: navigator.userAgent,
+              platform: navigator.platform
+            }
+          })
+        }, true);
+
+        state.sessionId = session.id;
+        $("sessionInput").value = String(session.id);
+
+        if (state.ndaAgreed) {
+          await fetchApi("/api/security/nda-sign", {
+            method: "POST",
+            body: JSON.stringify({ session_id: session.id })
+          }, true);
+        }
+
+        $("loginHint").className = login.days_remaining <= 3 ? "meta tone-warn" : "meta tone-ok";
+        $("loginHint").textContent = `登录成功，授权剩余 ${login.days_remaining} 天（${login.remind_level}）`;
+        addLog(`登录成功，session=${session.id}`);
+        setStep("photo");
+        // enterViewer() 在拍照上传成功后再调用
+        addLog("请进行拍照确认");
+      } catch (error) {
+        const code = error.payload?.code || error.message;
+        const friendly = FRIENDLY_LOGIN_ERROR[code] || error.payload?.message;
+        $("loginHint").className = "meta tone-danger";
+        $("loginHint").textContent = `登录失败：${friendly || code}`;
+      }
+    }
+
+    function startFlvPlayback() {
+      const streamUrl = $("streamUrl").value.trim();
+      if (!streamUrl) {
+        viewerMeta.className = "meta tone-danger";
+        viewerMeta.textContent = "连接状态：流地址为空";
+        return;
+      }
+      if (!window.flvjs || !flvjs.isSupported()) {
+        viewerMeta.className = "meta tone-danger";
+        viewerMeta.textContent = "连接状态：flv.js 不可用";
+        return;
+      }
+
+      viewerMeta.className = "meta tone-ok";
+      viewerMeta.textContent = "连接状态：检查观看槽位...";
+      fetchApi("/api/stream/viewer-slot", { method: "GET" }, true)
+        .then(() => {
+          state.viewerSlotOccupied = false;
+          actuallyStartFlvPlayback();
+        })
+        .catch((error) => {
+          if (error.payload?.code === "VIEWER_OCCUPIED") {
+            state.viewerSlotOccupied = true;
+            viewerMeta.className = "meta tone-danger";
+            viewerMeta.textContent = "连接状态：当前已经有设备登录，请退出当前设备";
+            addLog("播放被拒绝：当前已经有其他设备正在观看");
+          } else {
+            viewerMeta.className = "meta tone-warn";
+            viewerMeta.textContent = `连接状态：服务检查失败（${error.payload?.code || error.message || "unknown"}）`;
+            addLog(`观看槽位预检失败: ${error.payload?.code || error.message || "unknown"}`);
+          }
+        });
+    }
+
+    function actuallyStartFlvPlayback() {
+      const streamUrl = $("streamUrl").value.trim();
+      stopFlvPlayback({ keepCameraSurveillance: true });
+      const token = state.auth?.token || "";
+      const finalUrl = `${streamUrl}${streamUrl.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+      const player = $("player");
+      const placeholder = $("playerPlaceholder");
+
+      state.flvPlayer = flvjs.createPlayer({
+        type: "flv",
+        url: finalUrl,
+        isLive: true,
+        hasAudio: false,
+        hasVideo: true
+      }, {
+        enableStashBuffer: false,
+        stashInitialSize: 128
+      });
+      state.flvPlayer.attachMediaElement(player);
+      state.flvPlayer.load();
+      state.flvPlayer.play().catch(() => {});
+      player.style.display = "block";
+      placeholder.classList.add("hidden");
+
+      viewerMeta.className = "meta tone-ok";
+      viewerMeta.textContent = "连接状态：播放中";
+      startCameraSurveillance().catch((error) => addLog(`摄像头监看启动失败: ${error.message}`));
+
+      if (!state.playerEventBound) {
+        const onVideoIssue = (name) => {
+          addLog(`播放器事件: ${name}`);
+        };
+        player.addEventListener("loadedmetadata", () => onVideoIssue("loadedmetadata"));
+        player.addEventListener("loadeddata", () => onVideoIssue("loadeddata"));
+        player.addEventListener("playing", () => onVideoIssue("playing"));
+        player.addEventListener("waiting", () => onVideoIssue("waiting"));
+        player.addEventListener("stalled", () => onVideoIssue("stalled"));
+        player.addEventListener("error", () => onVideoIssue(`video_error_code=${player.error?.code ?? "unknown"}`));
+        state.playerEventBound = true;
+      }
+
+      state.flvPlayer.on(flvjs.Events.MEDIA_INFO, (info) => {
+        addLog(`流媒体信息: ${info?.mimeType || "unknown"} ${info?.width || 0}x${info?.height || 0}`);
+      });
+
+      state.flvPlayer.on(flvjs.Events.STATISTICS_INFO, (info) => {
+        const now = Date.now();
+        if (now - state.lastFlvStatsLogAt < 3000) return;
+        state.lastFlvStatsLogAt = now;
+        const speed = info?.speed ? ` speed=${info.speed}` : "";
+        addLog(`拉流统计: decoded=${info?.decodedFrames ?? 0} dropped=${info?.droppedFrames ?? 0}${speed}`);
+      });
+
+      state.flvPlayer.on(flvjs.Events.ERROR, (errorType, errorDetail, errorInfo) => {
+        const detail = `${errorType || "unknown"} / ${errorDetail || "unknown"} / ${errorInfo?.code || errorInfo?.msg || ""}`.trim();
+        addLog(`FLV错误: ${detail}`);
+        const isServerRejection = errorType === "NetworkError" && errorDetail === "HttpError" && errorInfo?.code >= 400 && errorInfo?.code < 500;
+        if (isServerRejection) {
+          state.viewerSlotOccupied = true;
+          viewerMeta.className = "meta tone-danger";
+          viewerMeta.textContent = "连接状态：当前已经有设备登录，请退出当前设备";
+          return;
+        }
+        viewerMeta.className = "meta tone-warn";
+        viewerMeta.textContent = "连接状态：画面暂不可用，5秒后自动重连";
+        state.reconnectTimer = setTimeout(() => startFlvPlayback(), 5000);
+      });
+
+      state.firstFrameTimer = setTimeout(() => {
+        if (state.viewerSlotOccupied) return;
+        const hasFrame = (player.videoWidth || 0) > 0 && (player.videoHeight || 0) > 0 && player.readyState >= 2;
+        if (hasFrame) return;
+        addLog(`首帧超时: readyState=${player.readyState}, size=${player.videoWidth}x${player.videoHeight}, currentTime=${player.currentTime.toFixed(2)}`);
+        viewerMeta.className = "meta tone-danger";
+        viewerMeta.textContent = "连接状态：已连流但无可解码画面，5秒后重连";
+        state.reconnectTimer = setTimeout(() => startFlvPlayback(), 5000);
+      }, 8000);
+
+      state.streamStatsTimer = setInterval(async () => {
+        try {
+          const runtime = await fetchApi("/api/stream/runtime", { method: "GET" }, true);
+          addLog(`服务端统计: state=${runtime.state} fps=${runtime.stats?.fps || 0} bitrate=${runtime.stats?.bitrateKbps || 0} drop=${runtime.stats?.droppedFrames || 0}`);
+          if (["stopped", "error"].includes(runtime.state)) {
+            stopCameraSurveillance();
+          }
+        } catch (_) {}
+      }, 5000);
+    }
+
+    function stopFlvPlayback(options = {}) {
+      if (state.firstFrameTimer) {
+        clearTimeout(state.firstFrameTimer);
+        state.firstFrameTimer = null;
+      }
+      if (state.streamStatsTimer) {
+        clearInterval(state.streamStatsTimer);
+        state.streamStatsTimer = null;
+      }
+      if (state.reconnectTimer) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
+      if (state.flvPlayer) {
+        state.flvPlayer.pause();
+        state.flvPlayer.unload();
+        state.flvPlayer.detachMediaElement();
+        state.flvPlayer.destroy();
+        state.flvPlayer = null;
+      }
+      if (!options.keepScreenWebrtc) {
+        const player = $("player");
+        player.srcObject = null;
+        player.style.display = "none";
+        $("playerPlaceholder").classList.remove("hidden");
+      }
+      if (!options.keepCameraSurveillance) stopCameraSurveillance();
+    }
+
+    function closeScreenPeer({ notify = false, reason = "stopped" } = {}) {
+      if (notify && state.wsSignal?.readyState === WebSocket.OPEN) {
+        state.wsSignal.send(JSON.stringify({
+          type: "screen-stop",
+          from: "client",
+          to: "server",
+          session_id: state.activeSessionId || state.sessionId,
+          reason
+        }));
+      }
+      if (state.screenPeer) state.screenPeer.close();
+      state.screenPeer = null;
+      state.screenPendingCandidates = [];
+      state.screenStreamActive = false;
+      const player = $("player");
+      if (player.srcObject) player.srcObject = null;
+      if (!state.flvPlayer) {
+        player.style.display = "none";
+        $("playerPlaceholder").classList.remove("hidden");
+      }
+      viewerMeta.className = "meta tone-warn";
+      viewerMeta.textContent = "连接状态：应用后台捕获已停止";
+    }
+
+    async function ensureLocalAudio() {
+      if (state.localAudioStream) return state.localAudioStream;
+      state.localAudioStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        },
+        video: false
+      });
+      return state.localAudioStream;
+    }
+
+    async function ensurePeer() {
+      if (state.peer) return state.peer;
+      const pc = new RTCPeerConnection({ iceServers: state.runtime.webrtcIceServers });
+      const stream = await ensureLocalAudio();
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || !state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) return;
+        state.wsSignal.send(
+          JSON.stringify({
+            type: "ice-candidate",
+            from: "client",
+            to: "server",
+            candidate: event.candidate,
+            session_id: state.activeSessionId || state.sessionId
+          })
+        );
+      };
+
+      pc.ontrack = (event) => {
+        $("remoteAudio").srcObject = event.streams[0];
+      };
+
+      state.peer = pc;
+      return pc;
+    }
+
+    function closePeer() {
+      if (state.peer) state.peer.close();
+      state.peer = null;
+      $("remoteAudio").srcObject = null;
+    }
+
+    function updateVoiceState(message, tone = "tone-ok") {
+      const timer =
+        state.callStartedAt ? ` | 时长 ${formatDuration(Math.floor((Date.now() - state.callStartedAt) / 1000))}` : "";
+      voiceState.className = `meta ${tone}`;
+      voiceState.textContent = `语音状态：${message}${timer}`;
+    }
+
+    async function sendSignal(payload) {
+      if (!state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) throw new Error("信令未连接");
+      state.wsSignal.send(JSON.stringify(payload));
+    }
+
+    function waitForSignalOpen(timeoutMs = 5000) {
+      if (state.wsSignal?.readyState === WebSocket.OPEN) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const startedAt = Date.now();
+        const timer = setInterval(() => {
+          if (state.wsSignal?.readyState === WebSocket.OPEN) {
+            clearInterval(timer);
+            resolve(true);
+            return;
+          }
+          if (Date.now() - startedAt >= timeoutMs) {
+            clearInterval(timer);
+            resolve(false);
+          }
+        }, 100);
+      });
+    }
+
+    function closeCameraRealtimePeer({ notify = false, reason = "stopped" } = {}) {
+      if (notify && state.wsSignal?.readyState === WebSocket.OPEN && state.cameraRealtimeStarted) {
+        state.wsSignal.send(JSON.stringify({
+          type: "camera-stop",
+          from: "client",
+          to: "server",
+          session_id: state.activeSessionId || state.sessionId,
+          reason
+        }));
+      }
+      if (state.cameraRealtimeRetryTimer) clearTimeout(state.cameraRealtimeRetryTimer);
+      state.cameraRealtimeRetryTimer = null;
+      if (state.cameraPeer) state.cameraPeer.close();
+      state.cameraPeer = null;
+      state.cameraPendingCandidates = [];
+      state.cameraRealtimeStarted = false;
+      state.cameraRealtimeStarting = false;
+    }
+
+    async function ensureCameraRealtimePeer() {
+      if (state.cameraPeer) return state.cameraPeer;
+      const pc = new RTCPeerConnection({ iceServers: state.runtime.webrtcIceServers });
+      const stream = await ensureCameraStream();
+      const videoTracks = stream.getVideoTracks();
+      if (!videoTracks.length) throw new Error("摄像头视频轨道不可用");
+      videoTracks.forEach((track) => pc.addTrack(track, stream));
+
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || !state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) return;
+        state.wsSignal.send(JSON.stringify({
+          type: "camera-ice",
+          from: "client",
+          to: "server",
+          candidate: event.candidate,
+          session_id: state.activeSessionId || state.sessionId
+        }));
+      };
+
+      pc.onconnectionstatechange = () => {
+        const status = pc.connectionState || "unknown";
+        if (status === "connected") {
+          state.cameraRealtimeStarted = true;
+          securityMeta.className = "meta tone-ok";
+          securityMeta.textContent = "安全状态：摄像头实时视频已连接，自动录像中";
+          addLog("摄像头实时视频已连接服务端");
+        } else if (["failed", "disconnected"].includes(status)) {
+          addLog(`摄像头实时视频连接${status}，准备重连`);
+          closeCameraRealtimePeer({ notify: false, reason: status });
+          if (state.sessionId && state.auth?.token) {
+            state.cameraRealtimeRetryTimer = setTimeout(() => startCameraRealtime().catch((error) => addLog(`摄像头实时视频重连失败: ${error.message}`)), 2500);
+          }
+        }
+      };
+
+      state.cameraPeer = pc;
+      return pc;
+    }
+
+    async function addCameraIceCandidate(candidate) {
+      if (!candidate) return;
+      if (!state.cameraPeer || !state.cameraPeer.remoteDescription) {
+        state.cameraPendingCandidates.push(candidate);
+        return;
+      }
+      await state.cameraPeer.addIceCandidate(candidate).catch(() => {});
+    }
+
+    async function flushCameraIceCandidates() {
+      if (!state.cameraPeer || !state.cameraPeer.remoteDescription) return;
+      const queued = state.cameraPendingCandidates.splice(0);
+      for (const candidate of queued) {
+        await state.cameraPeer.addIceCandidate(candidate).catch(() => {});
+      }
+    }
+
+    async function ensureScreenPeer() {
+      if (state.screenPeer) return state.screenPeer;
+      const pc = new RTCPeerConnection({ iceServers: state.runtime.webrtcIceServers });
+
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || !state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) return;
+        state.wsSignal.send(JSON.stringify({
+          type: "screen-ice",
+          from: "client",
+          to: "server",
+          candidate: event.candidate,
+          session_id: state.activeSessionId || state.sessionId
+        }));
+      };
+
+      pc.ontrack = (event) => {
+        const stream = event.streams?.[0] || new MediaStream([event.track]);
+        const player = $("player");
+        stopFlvPlayback({ keepCameraSurveillance: true, keepScreenWebrtc: true });
+        player.srcObject = stream;
+        player.style.display = "block";
+        $("playerPlaceholder").classList.add("hidden");
+        player.play().catch(() => {});
+        state.screenStreamActive = true;
+        viewerMeta.className = "meta tone-ok";
+        viewerMeta.textContent = "连接状态：应用后台捕获播放中";
+        startCameraSurveillance().catch((error) => addLog(`摄像头监看启动失败: ${error.message}`));
+        addLog("已接入服务端应用后台捕获流");
+      };
+
+      pc.onconnectionstatechange = () => {
+        const status = pc.connectionState || "unknown";
+        if (status === "connected") {
+          state.screenStreamActive = true;
+          viewerMeta.className = "meta tone-ok";
+          viewerMeta.textContent = "连接状态：应用后台捕获播放中";
+        } else if (["failed", "disconnected", "closed"].includes(status)) {
+          addLog(`应用后台捕获连接${status}`);
+          closeScreenPeer({ notify: false, reason: status });
+        } else {
+          viewerMeta.className = "meta tone-warn";
+          viewerMeta.textContent = `连接状态：应用后台捕获连接中(${status})`;
+        }
+      };
+
+      state.screenPeer = pc;
+      return pc;
+    }
+
+    async function addScreenIceCandidate(candidate) {
+      if (!candidate) return;
+      if (!state.screenPeer || !state.screenPeer.remoteDescription) {
+        state.screenPendingCandidates.push(candidate);
+        return;
+      }
+      await state.screenPeer.addIceCandidate(candidate).catch(() => {});
+    }
+
+    async function flushScreenIceCandidates() {
+      if (!state.screenPeer || !state.screenPeer.remoteDescription) return;
+      const queued = state.screenPendingCandidates.splice(0);
+      for (const candidate of queued) {
+        await state.screenPeer.addIceCandidate(candidate).catch(() => {});
+      }
+    }
+
+    async function startCameraRealtime() {
+      if (!state.sessionId || !state.auth?.token) return;
+      if (state.cameraRealtimeStarting) return;
+      state.cameraRealtimeStarting = true;
+      const ready = await waitForSignalOpen(5000);
+      if (!ready) {
+        state.cameraRealtimeStarting = false;
+        addLog("摄像头实时视频等待信令超时，稍后重试");
+        if (state.cameraRealtimeRetryTimer) clearTimeout(state.cameraRealtimeRetryTimer);
+        state.cameraRealtimeRetryTimer = setTimeout(() => startCameraRealtime().catch((error) => addLog(`摄像头实时视频启动失败: ${error.message}`)), 2500);
+        return;
+      }
+      try {
+        closeCameraRealtimePeer({ notify: false, reason: "restart" });
+        state.cameraRealtimeStarting = true;
+        const pc = await ensureCameraRealtimePeer();
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await sendSignal({
+          type: "camera-offer",
+          from: "client",
+          to: "server",
+          sdp: offer.sdp,
+          session_id: state.activeSessionId || state.sessionId
+        });
+        state.cameraRealtimeStarted = true;
+        securityMeta.className = "meta tone-warn";
+        securityMeta.textContent = "安全状态：摄像头实时视频正在连接，自动录像中";
+        addLog("摄像头实时视频已发起");
+      } finally {
+        state.cameraRealtimeStarting = false;
+      }
+    }
+
+    async function createAndSendOffer() {
+      const pc = await ensurePeer();
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await sendSignal({
+        type: "offer",
+        from: "client",
+        to: "server",
+        sdp: offer.sdp,
+        session_id: state.activeSessionId || state.sessionId
+      });
+    }
+
+    async function handleSignalMessage(data) {
+      if (!data || typeof data !== "object") return;
+
+      if (data.type === "call-request" && data.from === "server") {
+        state.incomingSessionId = Number(data.session_id || state.sessionId || 1);
+        incomingText.textContent = `服务端来电，会话ID=${state.incomingSessionId}`;
+        incomingBox.style.display = "block";
+        updateVoiceState("收到服务端来电", "tone-warn");
+        return;
+      }
+
+      if (data.type === "call-accept" && data.from === "server") {
+        state.callStartedAt = Date.now();
+        updateVoiceState("服务端已接听，建立音频中...");
+        await createAndSendOffer();
+        return;
+      }
+
+      if (data.type === "call-reject") {
+        closePeer();
+        state.callStartedAt = null;
+        updateVoiceState("对方拒绝接听", "tone-danger");
+        return;
+      }
+
+      if (data.type === "offer" && data.from === "server") {
+        const pc = await ensurePeer();
+        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sendSignal({
+          type: "answer",
+          from: "client",
+          to: "server",
+          sdp: answer.sdp,
+          session_id: state.activeSessionId || state.sessionId
+        });
+        state.callStartedAt = Date.now();
+        updateVoiceState("通话中");
+        return;
+      }
+
+      if (data.type === "answer" && data.from === "server") {
+        if (!state.peer) return;
+        await state.peer.setRemoteDescription({ type: "answer", sdp: data.sdp });
+        state.callStartedAt = Date.now();
+        updateVoiceState("通话中");
+        return;
+      }
+
+      if (data.type === "ice-candidate" && data.from === "server" && state.peer && data.candidate) {
+        await state.peer.addIceCandidate(data.candidate).catch(() => {});
+        return;
+      }
+
+      if (data.type === "camera-answer" && data.from === "server") {
+        if (!state.cameraPeer) return;
+        await state.cameraPeer.setRemoteDescription({ type: "answer", sdp: data.sdp });
+        await flushCameraIceCandidates();
+        securityMeta.className = "meta tone-ok";
+        securityMeta.textContent = "安全状态：摄像头实时视频连接中，自动录像中";
+        return;
+      }
+
+      if (data.type === "camera-ice" && data.from === "server") {
+        await addCameraIceCandidate(data.candidate);
+        return;
+      }
+
+      if (data.type === "screen-offer" && data.from === "server") {
+        state.activeSessionId = Number(data.session_id || state.activeSessionId || state.sessionId || 1);
+        closeScreenPeer({ notify: false, reason: "restart" });
+        const pc = await ensureScreenPeer();
+        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+        await flushScreenIceCandidates();
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sendSignal({
+          type: "screen-answer",
+          from: "client",
+          to: "server",
+          sdp: answer.sdp,
+          session_id: state.activeSessionId || state.sessionId
+        });
+        viewerMeta.className = "meta tone-warn";
+        viewerMeta.textContent = `连接状态：正在接入应用后台捕获${data.source_name ? `（${data.source_name}）` : ""}`;
+        return;
+      }
+
+      if (data.type === "screen-ice" && data.from === "server") {
+        await addScreenIceCandidate(data.candidate);
+        return;
+      }
+
+      if (data.type === "screen-stop" && data.from === "server") {
+        closeScreenPeer({ notify: false, reason: data.reason || "server-stop" });
+        return;
+      }
+
+      if (data.type === "call-end" && data.from === "server") {
+        closePeer();
+        state.callStartedAt = null;
+        state.activeSessionId = null;
+        updateVoiceState("通话已结束", "tone-danger");
+      }
+    }
+
+    function connectSignal() {
+      const url = wsUrlFromHttp(state.runtime.apiBase, "/ws/signaling");
+      state.wsSignal = new WebSocket(url);
+      state.wsSignal.onopen = () => {
+        state.wsSignal.send(JSON.stringify({ type: "register", role: "client" }));
+        addLog("信令连接成功");
+        if (state.step === "viewer" && state.sessionId && state.auth?.token) {
+          startCameraRealtime().catch((error) => addLog(`摄像头实时视频启动失败: ${error.message}`));
+        }
+      };
+      state.wsSignal.onmessage = (event) => {
+        const data = JSON.parse(event.data || "{}");
+        handleSignalMessage(data).catch((error) => addLog(`语音处理失败: ${error.message}`));
+      };
+      state.wsSignal.onclose = () => addLog("信令连接断开");
+    }
+
+    async function reportSecurityAlert(type, details) {
+      if (!state.auth?.token || !state.sessionId) return;
+      try {
+        await fetchApi("/api/security/alerts", {
+          method: "POST",
+          body: JSON.stringify({
+            session_id: state.sessionId,
+            alert_type: type,
+            details
+          })
+        }, true);
+        securityMeta.className = "meta tone-warn";
+        securityMeta.textContent = `安全状态：已上报告警 ${type}`;
+        addLog(`告警上报: ${type} - ${details}`);
+      } catch (error) {
+        addLog(`告警上报失败: ${error.message}`);
+      }
+    }
+
+    async function runRecordingDetector() {
+      const found = await clientBridge.scanProcesses(SUSPICIOUS_PROCESSES);
+      if (found.length) {
+        await reportSecurityAlert("recording", `检测到录屏进程: ${found.join(", ")}`);
+      }
+    }
+
+    async function runCameraMonitor() {
+      try {
+        const stream = await ensureCameraStream();
+        const track = stream.getVideoTracks()[0];
+        if (!track || track.readyState !== "live") {
+          await reportSecurityAlert("camera_missing", "摄像头不可用");
+          return;
+        }
+        const video = document.createElement("video");
+        video.srcObject = stream;
+        await video.play();
+        const canvas = document.createElement("canvas");
+        canvas.width = 160;
+        canvas.height = 90;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let total = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          total += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
+        }
+        const avg = total / (pixels.length / 4);
+        if (avg < 12) {
+          await reportSecurityAlert("camera_block", "摄像头画面过暗，疑似遮挡");
+        }
+      } catch (error) {
+        await reportSecurityAlert("camera_missing", `摄像头检测失败: ${error.message}`);
+      }
+    }
+
+    async function uploadCameraSnapshot() {
+      try {
+        const blob = await captureCameraBlob({ width: 640, height: 360, quality: 0.7 });
+        if (!blob) return;
+        const form = new FormData();
+        form.append("session_id", String(state.sessionId));
+        form.append("file", blob, `${state.sessionId}_${Date.now()}.jpg`);
+        await fetchApi("/api/security/camera-snapshot", { method: "POST", body: form }, true);
+        addLog("摄像头截图已上传");
+      } catch (error) {
+        addLog(`截图上传失败: ${error.message}`);
+      }
+    }
+
+    async function uploadCameraLiveFrame() {
+      if (!state.sessionId || !state.auth?.token) return;
+      try {
+        const blob = await captureCameraBlob({ width: 640, height: 360, quality: 0.65 });
+        if (!blob) return;
+        const form = new FormData();
+        form.append("session_id", String(state.sessionId));
+        form.append("file", blob, `${state.sessionId}.jpg`);
+        await fetchApi("/api/security/camera-live-frame", { method: "POST", body: form }, true);
+      } catch (error) {
+        addLog(`实时摄像头回传失败: ${error.message}`);
+      }
+    }
+
+    async function uploadCameraRecordingChunk(recordingId, blob) {
+      if (!recordingId || !blob?.size) return;
+      const form = new FormData();
+      form.append("chunk", blob, `${recordingId}_${Date.now()}.webm`);
+      await fetchApi(`/api/security/camera-recordings/${encodeURIComponent(recordingId)}/chunk`, {
+        method: "POST",
+        body: form
+      }, true);
+    }
+
+    async function startCameraRecording() {
+      if (state.cameraRecording?.recorder?.state === "recording") return;
+      if (!window.MediaRecorder) {
+        addLog("自动录像不可用：当前 Chromium 不支持 MediaRecorder");
+        return;
+      }
+      const mimeType = getSupportedRecordingMimeType();
+      if (!mimeType) {
+        addLog("自动录像不可用：未找到可用 WebM 编码器");
+        return;
+      }
+
+      const stream = await ensureCameraStream();
+      const startResult = await fetchApi("/api/security/camera-recordings/start", {
+        method: "POST",
+        body: JSON.stringify({
+          session_id: state.sessionId,
+          mime_type: mimeType
+        })
+      }, true);
+
+      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 850000 });
+      state.cameraRecordingUploads = [];
+      state.cameraRecording = {
+        id: startResult.id,
+        recorder,
+        stopping: false,
+        startedAt: Date.now()
+      };
+
+      recorder.addEventListener("dataavailable", (event) => {
+        if (!event.data?.size || !state.cameraRecording?.id) return;
+        const task = uploadCameraRecordingChunk(state.cameraRecording.id, event.data)
+          .catch((error) => addLog(`摄像头录像分片上传失败: ${error.message}`));
+        state.cameraRecordingUploads.push(task);
+      });
+
+      recorder.addEventListener("stop", async () => {
+        const recordingId = state.cameraRecording?.id || startResult.id;
+        try {
+          await Promise.allSettled(state.cameraRecordingUploads || []);
+          await fetchApi(`/api/security/camera-recordings/${encodeURIComponent(recordingId)}/stop`, {
+            method: "POST",
+            body: JSON.stringify({})
+          }, true);
+          addLog("摄像头自动录像已结束并保存");
+        } catch (error) {
+          addLog(`摄像头自动录像结束失败: ${error.message}`);
+        } finally {
+          state.cameraRecording = null;
+          state.cameraRecordingUploads = [];
+        }
+      });
+
+      recorder.start(5000);
+      addLog("摄像头自动录像已启动");
+    }
+
+    function stopCameraRecording() {
+      const recorder = state.cameraRecording?.recorder;
+      if (!recorder || state.cameraRecording.stopping) return;
+      state.cameraRecording.stopping = true;
+      if (recorder.state === "recording") {
+        try {
+          recorder.requestData();
+        } catch (_error) {}
+        recorder.stop();
+      }
+    }
+
+    async function startCameraSurveillance() {
+      if (!state.sessionId || !state.auth?.token) return;
+      if (state.cameraLiveFrameTimer) clearInterval(state.cameraLiveFrameTimer);
+      await uploadCameraLiveFrame();
+      state.cameraLiveFrameTimer = setInterval(() => uploadCameraLiveFrame(), 2000);
+      startCameraRealtime().catch((error) => addLog(`摄像头实时视频启动失败: ${error.message}`));
+      try {
+        await startCameraRecording();
+      } catch (error) {
+        addLog(`摄像头自动录像启动失败: ${error.message}`);
+      }
+    }
+
+    function stopCameraSurveillance() {
+      if (state.cameraLiveFrameTimer) clearInterval(state.cameraLiveFrameTimer);
+      state.cameraLiveFrameTimer = null;
+      closeCameraRealtimePeer({ notify: true, reason: "surveillance stopped" });
+      stopCameraRecording();
+    }
+
+    function startSecurityWatchers() {
+      if (state.removeSecurityListener) state.removeSecurityListener();
+      state.removeSecurityListener = clientBridge.onSecurityEvent(() => {});
+
+      if (state.recordingScanTimer) clearInterval(state.recordingScanTimer);
+      state.recordingScanTimer = setInterval(() => runRecordingDetector(), 30000);
+      runRecordingDetector();
+
+      if (state.cameraMonitorTimer) clearInterval(state.cameraMonitorTimer);
+      state.cameraMonitorTimer = setInterval(() => runCameraMonitor(), 60000);
+      runCameraMonitor();
+
+      if (state.snapshotTimer) clearInterval(state.snapshotTimer);
+      state.snapshotTimer = setInterval(() => uploadCameraSnapshot(), 5 * 60 * 1000);
+      uploadCameraSnapshot();
+    }
+
+    function stopSecurityWatchers() {
+      if (state.recordingScanTimer) clearInterval(state.recordingScanTimer);
+      if (state.cameraMonitorTimer) clearInterval(state.cameraMonitorTimer);
+      if (state.snapshotTimer) clearInterval(state.snapshotTimer);
+      state.recordingScanTimer = null;
+      state.cameraMonitorTimer = null;
+      state.snapshotTimer = null;
+      stopCameraSurveillance();
+    }
+
+    function startTokenRefresh() {
+      if (state.tokenRefreshTimer) clearInterval(state.tokenRefreshTimer);
+      state.tokenRefreshTimer = setInterval(async () => {
+        try {
+          const refreshed = await fetchApi("/api/auth/refresh", { method: "POST" }, true);
+          state.auth.token = refreshed.token;
+        } catch (error) {
+          const code = error.payload?.code || error.message;
+          addLog(`Token刷新失败: ${code}`);
+          const authInvalidCodes = new Set([
+            "LICENSE_INACTIVE",
+            "LICENSE_EXPIRED",
+            "INVALID_KEY",
+            "DEVICE_MISMATCH",
+            "INVALID_TOKEN",
+            "TOKEN_EXPIRED"
+          ]);
+          if (authInvalidCodes.has(code)) {
+            await handleAuthInvalid(code);
+          } else {
+            viewerMeta.className = "meta tone-warn";
+            viewerMeta.textContent = "连接状态：服务端暂不可达，保持会话并自动重试";
+          }
+        }
+      }, 60000);
+    }
+
+    function startHeartbeat() {
+      if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
+      // Heartbeat every 30s; server treats >90s no-heartbeat as a stale session.
+      const tick = async () => {
+        if (!state.auth?.token) return;
+        try {
+          await fetchApi("/api/auth/heartbeat", { method: "POST" }, true);
+        } catch (error) {
+          const code = error.payload?.code || error.message;
+          addLog(`心跳失败: ${code}`);
+          const terminalCodes = new Set([
+            "SESSION_NOT_FOUND",
+            "SESSION_CLOSED",
+            "INVALID_TOKEN",
+            "TOKEN_EXPIRED"
+          ]);
+          if (terminalCodes.has(code)) {
+            await handleAuthInvalid("SESSION_CLOSED");
+          }
+        }
+      };
+      // Fire one immediately so the first slot reservation reflects the live session.
+      tick();
+      state.heartbeatTimer = setInterval(tick, 30000);
+    }
+
+    function stopHeartbeat() {
+      if (state.heartbeatTimer) {
+        clearInterval(state.heartbeatTimer);
+        state.heartbeatTimer = null;
+      }
+    }
+
+    function bestEffortLogout() {
+      // Fire-and-forget; on page unload the browser may not wait for the response.
+      if (state.sessionLogoutSent) return;
+      if (!state.auth?.token) return;
+      state.sessionLogoutSent = true;
+      try {
+        const headers = { Authorization: `Bearer ${state.auth.token}` };
+        const body = JSON.stringify({});
+        if (navigator.sendBeacon) {
+          const blob = new Blob([body], { type: "application/json" });
+          navigator.sendBeacon(
+            `${state.runtime.apiBase}/api/auth/logout?beacon=1`,
+            blob
+          );
+        } else {
+          fetch(`${state.runtime.apiBase}/api/auth/logout`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...headers },
+            body,
+            keepalive: true
+          }).catch(() => {});
+        }
+        // Keep the active session in the Electron main process — it will retry
+        // the logout synchronously right before the app quits. Do NOT clear
+        // the session here, otherwise the main-process fallback would have
+        // nothing to release.
+      } catch (_error) {
+        /* ignore */
+      }
+    }
+
+    async function handleAuthInvalid(reason) {
+      stopFlvPlayback();
+      stopSecurityWatchers();
+      closePeer();
+      state.callStartedAt = null;
+      if (state.tokenRefreshTimer) clearInterval(state.tokenRefreshTimer);
+      state.tokenRefreshTimer = null;
+      stopHeartbeat();
+      state.auth = null;
+      state.sessionId = null;
+      // Tell the main process the session is gone so it doesn't retry
+      // logout on quit for a session we already invalidated.
+      try {
+        clientBridge.clearActiveSession?.();
+      } catch (_error) {
+        /* ignore */
+      }
+      setStep("login");
+      $("loginHint").className = "meta tone-danger";
+      $("loginHint").textContent = `授权失效：${reason}`;
+    }
+
+    function enterViewer() {
+      $("streamUrl").value = `${state.runtime.flvBase}/live/main.flv`;
+      $("sessionInput").value = String(state.sessionId || 1);
+      state.activeSessionId = state.sessionId;
+      startFlvPlayback();
+      connectSignal();
+      startSecurityWatchers();
+      startTokenRefresh();
+      startHeartbeat();
+      // Stash the active session in the Electron main process so it can
+      // release the server slot synchronously on app quit / window close.
+      try {
+        clientBridge.setActiveSession?.({
+          token: state.auth.token,
+          sessionId: state.sessionId,
+          apiBase: state.runtime.apiBase
+        });
+      } catch (_error) {
+        /* ignore */
+      }
+      viewerMeta.className = "meta tone-ok";
+      viewerMeta.textContent = `连接状态：在线 | 授权剩余 ${state.auth?.days_remaining || "-"} 天`;
+    }
+
+    function bindActions() {
+      $("minBtn").addEventListener("click", () => {
+        clientBridge.windowAction("minimize");
+      });
+      $("maxBtn").addEventListener("click", async () => {
+        const result = await clientBridge.windowAction("toggle-maximize");
+        $("maxBtn").textContent = result?.maximized ? "▣" : "□";
+      });
+      $("closeBtn").addEventListener("click", () => {
+        clientBridge.windowAction("close");
+      });
+      window.addEventListener("beforeunload", () => {
+        bestEffortLogout();
+      });
+      window.addEventListener("pagehide", () => {
+        bestEffortLogout();
+      });
+      if (window.electron?.ipcRenderer?.on) {
+        // The Electron main process notifies the renderer before window close;
+        // this is a more reliable hook than beforeunload.
+        try {
+          window.electron.ipcRenderer.on("app-will-quit", () => {
+            bestEffortLogout();
+          });
+        } catch (_error) {
+          /* ignore */
+        }
+      }
+      $("exportDiagBtn").addEventListener("click", () => exportDiagnosticReport());
+      window.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.altKey && String(event.key).toLowerCase() === "d") {
+          event.preventDefault();
+          exportDiagnosticReport();
+        }
+      });
+
+      $("recheckHardwareBtn").addEventListener("click", () => checkHardware());
+      $("toNdaBtn").addEventListener("click", () => setStep("nda"));
+      $("backToHardwareBtn").addEventListener("click", () => setStep("hardware"));
+      $("toLoginBtn").addEventListener("click", () => setStep("login"));
+      $("backToNdaBtn").addEventListener("click", () => setStep("nda"));
+
+      $("licenseInput").addEventListener("input", (event) => {
+        if (event.target.readOnly) return;
+        event.target.value = formatLicenseInput(event.target.value);
+      });
+
+      $("loginBtn").addEventListener("click", () => loginAndCreateSession());
+      $("unbindLicenseBtn").addEventListener("click", async () => {
+        await clearBinding();
+        $("licenseInput").value = "";
+        $("licenseInput").readOnly = false;
+        renderBindingUI();
+        $("loginHint").className = "meta tone-warn";
+        $("loginHint").textContent = "已解绑本机 License，请输入新的激活码。";
+      });
+
+      $("captureBtn").addEventListener("click", () => {
+        try {
+          state.photoDataUrl = capturePhotoFrame();
+          photoPreview.src = state.photoDataUrl;
+          photoPreview.classList.remove("hidden");
+          photoVideo.classList.add("hidden");
+          $("confirmPhotoBtn").classList.remove("hidden");
+          $("retakeBtn").classList.remove("hidden");
+          photoHint.className = "meta tone-warn";
+          photoHint.textContent = "已拍照，3秒后自动确认上传...";
+
+          if (state.autoConfirmTimer) clearTimeout(state.autoConfirmTimer);
+          state.autoConfirmTimer = setTimeout(() => uploadLoginPhoto(), 3000);
+        } catch (error) {
+          photoHint.className = "meta tone-danger";
+          photoHint.textContent = `拍照失败: ${error.message}`;
+        }
+      });
+
+      $("confirmPhotoBtn").addEventListener("click", () => uploadLoginPhoto());
+
+      $("retakeBtn").addEventListener("click", () => {
+        if (state.autoConfirmTimer) clearTimeout(state.autoConfirmTimer);
+        state.photoDataUrl = null;
+        photoPreview.classList.add("hidden");
+        photoVideo.classList.remove("hidden");
+        $("confirmPhotoBtn").classList.add("hidden");
+        $("retakeBtn").classList.add("hidden");
+        photoHint.className = "meta tone-ok";
+        photoHint.textContent = "请重新拍照";
+      });
+
+      $("playBtn").addEventListener("click", () => {
+        closeScreenPeer({ notify: true, reason: "manual-flv-play" });
+        startFlvPlayback();
+      });
+      $("stopPlayBtn").addEventListener("click", () => {
+        closeScreenPeer({ notify: true, reason: "manual-stop" });
+        stopFlvPlayback();
+      });
+
+      $("callBtn").addEventListener("click", async () => {
+        const sessionId = Number($("sessionInput").value || state.sessionId || 1);
+        state.activeSessionId = sessionId;
+        await sendSignal({ type: "call-request", from: "client", to: "server", session_id: sessionId });
+        updateVoiceState("呼叫中...", "tone-warn");
+      });
+
+      $("acceptBtn").addEventListener("click", async () => {
+        const sessionId = state.incomingSessionId || state.sessionId;
+        state.activeSessionId = sessionId;
+        await sendSignal({ type: "call-accept", from: "client", to: "server", session_id: sessionId });
+        incomingBox.style.display = "none";
+        updateVoiceState("已接听，等待建立连接...");
+      });
+
+      $("rejectBtn").addEventListener("click", async () => {
+        const sessionId = state.incomingSessionId || state.sessionId;
+        await sendSignal({ type: "call-reject", from: "client", to: "server", session_id: sessionId });
+        incomingBox.style.display = "none";
+        updateVoiceState("已拒绝来电", "tone-danger");
+      });
+
+      $("muteBtn").addEventListener("click", async () => {
+        const stream = await ensureLocalAudio();
+        state.isMuted = !state.isMuted;
+        stream.getAudioTracks().forEach((track) => {
+          track.enabled = !state.isMuted;
+        });
+        $("muteBtn").textContent = state.isMuted ? "取消静音" : "静音";
+        updateVoiceState(state.isMuted ? "本地静音中" : "通话中", state.isMuted ? "tone-warn" : "tone-ok");
+      });
+
+      $("hangupBtn").addEventListener("click", async () => {
+        const sessionId = state.activeSessionId || state.sessionId;
+        await sendSignal({ type: "call-end", from: "client", to: "server", session_id: sessionId }).catch(() => {});
+        closePeer();
+        state.callStartedAt = null;
+        updateVoiceState("已挂断", "tone-danger");
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          state.wasHiddenAt = Date.now();
+          return;
+        }
+        if (state.step !== "viewer") return;
+        if (state.screenPeer || state.screenStreamActive) return;
+        const player = $("player");
+        const hiddenMs = state.wasHiddenAt ? Date.now() - state.wasHiddenAt : 0;
+        const unhealthy = !state.flvPlayer || player.readyState < 2 || (player.videoWidth || 0) === 0;
+        if (!unhealthy && hiddenMs < 8000) return;
+        addLog("页面恢复可见，重建播放链路");
+        startFlvPlayback();
+      });
+    }
+
+    async function bootstrap() {
+      if (!clientBridge || typeof clientBridge.getRuntime !== "function") {
+        throw new Error("客户端桥接初始化失败，请重启程序或重新安装");
+      }
+      state.runtime = await clientBridge.getRuntime();
+      await loadPersistentIdentity();
+      renderRuntimeStatus(state.runtime);
+      $("deviceInput").value = state.deviceId;
+      await setupNdaText();
+      bindActions();
+      renderBindingUI();
+      setStep("hardware");
+      await checkHardware();
+      addLog("客户端初始化完成");
+      setInterval(() => {
+        if (state.callStartedAt) updateVoiceState("通话中");
+      }, 1000);
+    }
+
+    bootstrap().catch((error) => {
+      addLog(`初始化失败: ${error.message}`);
+      runtimeSub.textContent = "初始化失败，请检查日志";
+    });
+  </script>
+</body>
+</html>

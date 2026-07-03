@@ -1,0 +1,1865 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ScreenGuard 服务端 V2</title>
+  <style>
+    :root {
+      --bg-1: #06111f;
+      --bg-2: #0b1a2e;
+      --card: rgba(9, 23, 40, 0.82);
+      --stroke: rgba(127, 153, 184, 0.35);
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --text: #e8f0ff;
+      --muted: #9fb5d1;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background: radial-gradient(1200px 760px at 0% 0%, #173256 0%, var(--bg-2) 42%, var(--bg-1) 100%);
+      min-height: 100vh;
+    }
+
+    .app {
+      max-width: 1300px;
+      margin: 20px auto;
+      padding: 0 18px 20px;
+      display: grid;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--stroke);
+      border-radius: 16px;
+      padding: 14px;
+      backdrop-filter: blur(10px);
+    }
+
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand-logo {
+      width: 148px;
+      height: 74px;
+      object-fit: contain;
+      background: #fff;
+      border-radius: 10px;
+      padding: 5px;
+      border: 1px solid rgba(127, 153, 184, 0.35);
+    }
+
+    .sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .badge {
+      border: 1px solid var(--stroke);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: #dbeafe;
+      background: rgba(13, 28, 48, 0.9);
+    }
+
+    .grid-2 {
+      display: grid;
+      gap: 14px;
+      grid-template-columns: 1.45fr 1fr;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+
+    label { font-size: 12px; color: var(--muted); }
+
+    select, input {
+      border: 1px solid var(--stroke);
+      background: rgba(8, 19, 34, 0.92);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 7px 10px;
+      min-width: 120px;
+    }
+
+    button {
+      border: 1px solid rgba(132, 170, 215, 0.5);
+      background: #123459;
+      color: #d7efff;
+      border-radius: 10px;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+
+    button:hover { filter: brightness(1.08); }
+    button.secondary { background: #17253b; }
+    button.danger { background: #5f1c25; border-color: #f87171; }
+    button.good { background: #0f5d4a; border-color: #34d399; }
+
+    .target-ip-list {
+      display: grid;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .target-ip-row {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) auto auto auto auto;
+      gap: 8px;
+      align-items: center;
+      padding: 8px;
+      border: 1px solid rgba(127, 153, 184, 0.22);
+      border-radius: 12px;
+      background: rgba(5, 16, 30, 0.44);
+    }
+
+    .target-ip-row input {
+      width: 100%;
+      min-width: 0;
+    }
+
+    .target-ip-meta {
+      font-size: 12px;
+      color: var(--muted);
+      border: 1px solid rgba(127, 153, 184, 0.28);
+      border-radius: 999px;
+      padding: 5px 9px;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 820px) {
+      .target-ip-row { grid-template-columns: 1fr; }
+    }
+
+    .source-list {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 10px;
+      max-height: 170px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .source-item {
+      border: 1px solid rgba(127, 153, 184, 0.35);
+      background: rgba(8, 19, 34, 0.9);
+      border-radius: 12px;
+      padding: 8px;
+      cursor: pointer;
+    }
+
+    .source-item.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35) inset;
+    }
+
+    .source-item img {
+      width: 100%;
+      border-radius: 8px;
+      display: block;
+      height: 92px;
+      object-fit: cover;
+      background: #041121;
+    }
+
+    .source-name {
+      margin-top: 6px;
+      font-size: 12px;
+      line-height: 1.35;
+      color: #c8dbf6;
+      word-break: break-all;
+    }
+
+    .preview-wrap {
+      margin-top: 10px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid rgba(127, 153, 184, 0.4);
+      background: #041221;
+      min-height: 280px;
+      display: grid;
+      place-items: center;
+      position: relative;
+    }
+
+    #previewVideo {
+      width: 100%;
+      height: 100%;
+      min-height: 280px;
+      object-fit: contain;
+      display: none;
+    }
+
+    .preview-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      cursor: crosshair;
+      pointer-events: none;
+      z-index: 5;
+      touch-action: none;
+    }
+
+    .preview-overlay.enabled {
+      display: block;
+      pointer-events: auto;
+    }
+
+    .region-box {
+      position: absolute;
+      border: 2px solid #38bdf8;
+      background: rgba(56, 189, 248, 0.18);
+      display: none;
+      box-shadow: 0 0 0 1px rgba(191, 219, 254, 0.4) inset;
+    }
+
+    .empty {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .hidden { display: none !important; }
+
+    .metric {
+      font-size: 13px;
+      color: #d5e7ff;
+      margin-top: 10px;
+      line-height: 1.6;
+    }
+
+    .tone-ok { color: var(--ok); }
+    .tone-warn { color: var(--warn); }
+    .tone-danger { color: var(--danger); }
+
+    .incoming {
+      margin-top: 10px;
+      border: 1px solid rgba(245, 158, 11, 0.6);
+      background: rgba(92, 49, 18, 0.45);
+      border-radius: 12px;
+      padding: 10px;
+      display: none;
+    }
+
+    .monitor-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 12px;
+      margin-top: 10px;
+    }
+
+    .monitor-box {
+      border: 1px solid var(--stroke);
+      background: rgba(8, 19, 34, 0.9);
+      border-radius: 12px;
+      padding: 10px;
+    }
+
+    .monitor-title {
+      font-size: 13px;
+      color: #d7eaff;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+
+    .snapshot-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 8px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+
+    .snapshot-item {
+      border: 1px solid rgba(127, 153, 184, 0.35);
+      border-radius: 10px;
+      padding: 6px;
+      background: rgba(5, 15, 26, 0.9);
+    }
+
+    .snapshot-item img {
+      width: 100%;
+      height: 70px;
+      object-fit: cover;
+      border-radius: 8px;
+      background: #071420;
+      display: block;
+    }
+
+    .snapshot-item .meta {
+      margin-top: 5px;
+      font-size: 11px;
+      color: #a9c1de;
+      text-align: center;
+    }
+
+    .live-camera-preview {
+      min-height: 190px;
+      border: 1px solid rgba(127, 153, 184, 0.35);
+      border-radius: 12px;
+      background: #041121;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+
+    .live-camera-preview img {
+      width: 100%;
+      height: 100%;
+      max-height: 260px;
+      object-fit: contain;
+      display: block;
+      background: #041121;
+    }
+
+    .live-camera-preview video {
+      width: 100%;
+      height: 100%;
+      max-height: 260px;
+      object-fit: contain;
+      display: block;
+      background: #041121;
+    }
+
+    .recording-list {
+      display: grid;
+      gap: 6px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: #bfd4f3;
+    }
+
+    .recording-item {
+      border: 1px solid rgba(127, 153, 184, 0.28);
+      border-radius: 10px;
+      padding: 7px 8px;
+      background: rgba(5, 15, 26, 0.82);
+      line-height: 1.45;
+    }
+
+    .recording-item a { color: #93c5fd; }
+
+    .alert-list {
+      display: grid;
+      gap: 8px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+
+    .alert-item {
+      border: 1px solid rgba(127, 153, 184, 0.35);
+      border-radius: 10px;
+      padding: 8px;
+      background: rgba(5, 15, 26, 0.9);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .alert-item .actions {
+      margin-top: 6px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    #logs {
+      margin-top: 8px;
+      max-height: 140px;
+      overflow: auto;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #bfd4f3;
+      white-space: pre-wrap;
+    }
+
+    @media (max-width: 1050px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .monitor-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <section class="card">
+      <div class="head">
+        <div class="brand">
+          <img class="brand-logo" src="./assets/yunzhi-logo.png" alt="云智电子科技有限公司" />
+          <div>
+            <div class="title">ScreenGuard 服务端工作台</div>
+            <div class="sub" id="runtimeSub">正在初始化运行环境...</div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:0;">
+          <button id="exportDiagBtn" class="secondary">导出诊断报告</button>
+          <div class="badge" id="clientState">客户端状态：未知</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="title">目标客户端分配</div>
+      <div class="sub" id="accessSummary">正在读取目标客户端配置...</div>
+      <div class="row">
+        <label for="targetIpInput">新增客户端IP</label>
+        <input id="targetIpInput" placeholder="例如 192.168.1.23" style="min-width:260px;" />
+        <button id="addTargetIpBtn" class="secondary">添加到清单</button>
+        <button id="saveTargetTempBtn" class="secondary">整单临时保存</button>
+        <button id="saveTargetPermanentBtn" class="good">整单永久保存</button>
+      </div>
+      <div id="targetIpList" class="target-ip-list"></div>
+      <div class="sub">临时保存一次：立即生效，本次打开服务端有效。永久保存：写入本机配置，服务端重启后仍然保留。</div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <div class="title">推流控制（TASK-05 / 06 / 07）</div>
+        <div class="row">
+          <label for="captureMode">采集模式</label>
+          <select id="captureMode">
+            <option value="screen">全屏捕获</option>
+            <option value="region">框选范围捕获</option>
+          </select>
+          <button class="secondary" id="refreshSourcesBtn">刷新采集源</button>
+        </div>
+        <div id="regionRow" class="row" style="display:none;">
+          <label for="regionX">X</label>
+          <input id="regionX" type="number" value="0" style="width:96px;min-width:96px;" />
+          <label for="regionY">Y</label>
+          <input id="regionY" type="number" value="0" style="width:96px;min-width:96px;" />
+          <label for="regionW">宽</label>
+          <input id="regionW" type="number" value="1280" style="width:110px;min-width:110px;" />
+          <label for="regionH">高</label>
+          <input id="regionH" type="number" value="720" style="width:110px;min-width:110px;" />
+          <button id="drawRegionBtn" class="secondary" type="button">鼠标框选</button>
+        </div>
+        <div id="sourceList" class="source-list"></div>
+        <div class="preview-wrap">
+          <video id="previewVideo" autoplay muted playsinline></video>
+          <div id="previewOverlay" class="preview-overlay">
+            <div id="regionBox" class="region-box"></div>
+          </div>
+          <div id="previewEmpty" class="empty">请先选择采集源</div>
+        </div>
+        <div class="row">
+          <label for="resolutionSelect">分辨率</label>
+          <select id="resolutionSelect"></select>
+          <label for="fpsSelect">帧率</label>
+          <select id="fpsSelect"></select>
+          <label for="bitrateSelect">码率</label>
+          <select id="bitrateSelect"></select>
+        </div>
+        <div class="row">
+          <button class="good" id="startBtn">开始推流</button>
+          <button class="danger" id="stopBtn">停止推流</button>
+        </div>
+        <div id="streamRuntime" class="metric">状态：初始化中</div>
+      </section>
+
+      <section class="card">
+        <div class="title">语音对讲（TASK-08）</div>
+        <div class="row">
+          <label for="sessionInput">会话ID</label>
+          <input id="sessionInput" value="1" />
+        </div>
+        <div class="row">
+          <button id="callBtn">呼叫客户端</button>
+          <button class="secondary" id="muteBtn">静音</button>
+          <button class="danger" id="hangupBtn">挂断</button>
+        </div>
+        <div id="voiceState" class="metric">语音状态：待机</div>
+        <div id="incomingBox" class="incoming">
+          <div id="incomingText">客户端来电</div>
+          <div class="row">
+            <button class="good" id="acceptBtn">接听</button>
+            <button class="danger" id="rejectBtn">拒绝</button>
+          </div>
+        </div>
+        <audio id="remoteAudio" autoplay></audio>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="title">客户状态监控（TASK-09）</div>
+      <div id="monitorSummary" class="metric">加载中...</div>
+      <div class="monitor-grid">
+        <div class="monitor-box">
+          <div class="monitor-title">实时摄像头预览 / 自动录像</div>
+          <div id="liveCameraBox" class="live-camera-preview">
+            <video id="liveCameraVideo" autoplay muted playsinline class="hidden"></video>
+            <img id="liveCameraFallbackImage" alt="client camera fallback" class="hidden" />
+            <div id="liveCameraEmpty" class="empty">等待客户端实时摄像头连接...</div>
+          </div>
+          <div id="cameraRealtimeState" class="metric">实时视频：待机</div>
+          <div id="recordingState" class="metric">录像状态：待机</div>
+          <div id="recordingList" class="recording-list"></div>
+        </div>
+        <div class="monitor-box">
+          <div class="monitor-title">最新摄像头截图</div>
+          <div id="snapshotList" class="snapshot-list"></div>
+        </div>
+        <div class="monitor-box">
+          <div class="monitor-title">安全告警（未处理优先）</div>
+          <div id="alertList" class="alert-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="title">运行日志</div>
+      <div id="logs"></div>
+    </section>
+  </div>
+
+  <script>
+    const state = {
+      runtime: null,
+      selectedSource: null,
+      previewStream: null,
+      regionDrawMode: false,
+      regionDrag: null,
+      wsStatus: null,
+      wsSignal: null,
+      peer: null,
+      screenPeer: null,
+      screenStream: null,
+      screenPendingCandidates: [],
+      // Set by renderRuntime() when the server reports a "Conversion failed"
+      // error so the start button can show a cooldown rather than letting
+      // the operator pound the broker before NodeMediaServer releases the
+      // previous publisher session.
+      lastStreamErrorAt: 0,
+      screenConnectedAt: null,
+      cameraPeer: null,
+      cameraConnectedAt: null,
+      cameraPendingCandidates: [],
+      localAudioStream: null,
+      isMuted: false,
+      callStartedAt: null,
+      incomingSessionId: null,
+      activeSessionId: null,
+      targetIps: [],
+      persistedTargetIps: [],
+      clientAccessMode: "permanent"
+    };
+    const serverBridge = window.screenGuardServer;
+
+    const $ = (id) => document.getElementById(id);
+    const runtimeSub = $("runtimeSub");
+    const clientState = $("clientState");
+    const sourceList = $("sourceList");
+    const previewVideo = $("previewVideo");
+    const previewOverlay = $("previewOverlay");
+    const regionBox = $("regionBox");
+    const previewEmpty = $("previewEmpty");
+    const streamRuntime = $("streamRuntime");
+    const logs = $("logs");
+    const accessSummary = $("accessSummary");
+    const voiceState = $("voiceState");
+    const incomingBox = $("incomingBox");
+    const incomingText = $("incomingText");
+    const monitorSummary = $("monitorSummary");
+    const liveCameraBox = $("liveCameraBox");
+    const liveCameraVideo = $("liveCameraVideo");
+    const liveCameraFallbackImage = $("liveCameraFallbackImage");
+    const liveCameraEmpty = $("liveCameraEmpty");
+    const cameraRealtimeState = $("cameraRealtimeState");
+    const recordingState = $("recordingState");
+    const recordingList = $("recordingList");
+    const snapshotList = $("snapshotList");
+    const alertList = $("alertList");
+
+    function addLog(message) {
+      const ts = new Date().toLocaleTimeString();
+      logs.textContent = `[${ts}] ${message}\n` + logs.textContent;
+    }
+
+    function normalizeTargetIpList(values) {
+      return Array.from(
+        new Set(
+          values
+            .flatMap((item) => String(item || "").split(/[,，;；\s]+/))
+            .map((item) => item.trim())
+            .filter(Boolean)
+        )
+      );
+    }
+
+    function updateAccessSummary(data = {}) {
+      const serverIps = (data.serverIps || []).join(", ") || "-";
+      const allowed = (state.targetIps || []).join(", ") || "未限制";
+      const modeText = state.clientAccessMode === "temporary" ? "临时配置，本次运行有效" : "永久配置";
+      accessSummary.textContent = `本机服务端IP: ${serverIps} | 当前允许客户端: ${allowed} | 模式: ${modeText}`;
+    }
+
+    function applyClientAccessState(data = {}) {
+      state.targetIps = normalizeTargetIpList(data.allowedIps || []);
+      state.persistedTargetIps = normalizeTargetIpList(data.persistedAllowedIps || data.allowedIps || []);
+      state.clientAccessMode = data.mode || "permanent";
+      renderTargetIpList();
+      updateAccessSummary(data);
+    }
+
+    function renderTargetIpList() {
+      const box = $("targetIpList");
+      box.textContent = "";
+      if (!state.targetIps.length) {
+        const empty = document.createElement("div");
+        empty.className = "sub";
+        empty.textContent = "当前未限制客户端 IP。添加 IP 后，可按行选择临时保存或永久保存。";
+        box.appendChild(empty);
+        return;
+      }
+
+      state.targetIps.forEach((ip, index) => {
+        const row = document.createElement("div");
+        row.className = "target-ip-row";
+
+        const input = document.createElement("input");
+        input.className = "target-ip-row-input";
+        input.dataset.index = String(index);
+        input.value = ip;
+        input.placeholder = "客户端 IP";
+
+        const meta = document.createElement("span");
+        meta.className = "target-ip-meta";
+        meta.textContent = state.persistedTargetIps.includes(ip) ? "已永久保存" : "仅当前清单";
+
+        const tempBtn = document.createElement("button");
+        tempBtn.className = "secondary";
+        tempBtn.dataset.action = "save-temp";
+        tempBtn.dataset.index = String(index);
+        tempBtn.textContent = "临时保存一次";
+
+        const permanentBtn = document.createElement("button");
+        permanentBtn.className = "good";
+        permanentBtn.dataset.action = "save-permanent";
+        permanentBtn.dataset.index = String(index);
+        permanentBtn.textContent = "永久保存";
+
+        const removeBtn = document.createElement("button");
+        removeBtn.className = "danger";
+        removeBtn.dataset.action = "remove";
+        removeBtn.dataset.index = String(index);
+        removeBtn.textContent = "删除";
+
+        row.append(input, meta, tempBtn, permanentBtn, removeBtn);
+        box.appendChild(row);
+      });
+    }
+
+    function collectTargetIpsFromRows() {
+      return normalizeTargetIpList(
+        Array.from(document.querySelectorAll(".target-ip-row-input")).map((input) => input.value)
+      );
+    }
+
+    function addTargetIpFromInput() {
+      const input = $("targetIpInput");
+      const nextIps = normalizeTargetIpList([...(state.targetIps || []), input.value]);
+      if (!nextIps.length) {
+        addLog("请输入客户端 IP");
+        return;
+      }
+      state.targetIps = nextIps;
+      input.value = "";
+      renderTargetIpList();
+    }
+
+    async function loadClientAccess() {
+      const data = await fetchApi("/api/client-access", { method: "GET" }, true);
+      applyClientAccessState(data);
+    }
+
+    async function saveClientAccess(persist) {
+      const allowedIps = collectTargetIpsFromRows();
+      const data = await fetchApi(
+        "/api/client-access",
+        { method: "PUT", body: JSON.stringify({ allowedIps, persist }) },
+        true
+      );
+      applyClientAccessState(data);
+      const allowed = (data.allowedIps || []).join(", ") || "未限制";
+      addLog(`目标客户端IP已${persist ? "永久保存" : "临时保存一次"}: ${allowed}`);
+    }
+
+    function setRegionInputs(region) {
+      if (!region) return;
+      $("regionX").value = String(Math.max(0, Math.floor(region.x || 0)));
+      $("regionY").value = String(Math.max(0, Math.floor(region.y || 0)));
+      $("regionW").value = String(Math.max(1, Math.floor(region.width || 1)));
+      $("regionH").value = String(Math.max(1, Math.floor(region.height || 1)));
+    }
+
+    function wsUrlFromHttp(apiBase, path) {
+      const url = new URL(path, apiBase);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      return url.toString();
+    }
+
+    // Always returns a valid http:// URL base. Prevents "Invalid URL" crashes
+    // when state.runtime hasn't been populated yet or apiBase is corrupted.
+    function safeApiBase() {
+      const raw = state.runtime?.apiBase;
+      if (!raw) return "http://127.0.0.1:3000";
+      try { new URL("/", raw); } catch (_) { return "http://127.0.0.1:3000"; }
+      return raw;
+    }
+
+    async function fetchApi(path, init = {}, withAdmin = false) {
+      const apiBase = safeApiBase();
+      const headers = new Headers(init.headers || {});
+      headers.set("Content-Type", "application/json");
+      if (withAdmin) headers.set("x-admin-key", state.runtime.adminSecret);
+
+      const response = await fetch(new URL(path, apiBase), {
+        ...init,
+        headers
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || data.code || `${response.status} ${response.statusText}`);
+      }
+      return data;
+    }
+
+    function renderRuntime(runtime) {
+      // Cache the latest runtime on state so UI guards that read
+      // state.runtime?.state (captureMode change, start button while
+      // already streaming) see the current server-side state, not
+      // whatever boot() happened to fetch first.
+      // IMPORTANT: merge instead of replace — boot()'s IPC payload
+      // contains adminSecret / apiBase / flvBase / webrtcIceServers that
+      // /api/stream/runtime does not return. Overwriting would wipe
+      // adminSecret to undefined and break every subsequent fetchApi call
+      // made with withAdmin=true (header becomes "undefined").
+      if (runtime) state.runtime = { ...(state.runtime || {}), ...runtime };
+      const statusTone = runtime.state === "streaming" ? "tone-ok" : runtime.state === "reconnecting" ? "tone-warn" : "tone-danger";
+      const startedAt = runtime.startedAt ? new Date(runtime.startedAt).toLocaleTimeString() : "-";
+      const errText = runtime.error ? ` | 错误: ${runtime.error}` : "";
+      streamRuntime.className = `metric ${statusTone}`;
+      streamRuntime.textContent =
+        `状态: ${runtime.state} | 源: ${runtime.source.mode}/${runtime.source.name || "-"} | ` +
+        `分辨率: ${runtime.config.resolution} | 帧率: ${runtime.config.fps} | 码率: ${runtime.config.bitrate}kbps | ` +
+        `实时FPS: ${runtime.stats.fps || 0} | 实时码率: ${runtime.stats.bitrateKbps || 0}kbps | ` +
+        `丢帧: ${runtime.stats.droppedFrames || 0} | 开始时间: ${startedAt}${errText}`;
+      // "Conversion failed" surfaces as a stopped state with the ffmpeg
+      // error attached. Bump the start cooldown so the operator can't slam
+      // /api/stream/start during the NodeMediaServer cleanup window.
+      if (
+        runtime.state === "stopped" &&
+        typeof runtime.error === "string" &&
+        /conversion failed/i.test(runtime.error)
+      ) {
+        state.lastStreamErrorAt = Date.now();
+      }
+    }
+
+    async function refreshRuntime() {
+      // During a WebRTC app-capture stream we don't push anything to the
+      // backend's /api/stream/runtime (the screen peer is renderer-side),
+      // so polling the backend would clobber the "webrtc-streaming" badge
+      // with the last-known backend state (usually "stopped" from a prior
+      // screen-capture session). Skip the round-trip in that window.
+      if (state.activeStreamMode === "webrtc-app" && state.screenPeer) return;
+      const runtime = await fetchApi("/api/stream/runtime", { method: "GET" }, true);
+      renderRuntime(runtime);
+    }
+
+    function renderSnapshots(items = []) {
+      if (!items.length) {
+        snapshotList.innerHTML = `<div class="empty">暂无截图</div>`;
+        return;
+      }
+      snapshotList.innerHTML = items
+        .map((item) => {
+          const ts = new Date(item.captured_at).toLocaleTimeString();
+          return `
+            <div class="snapshot-item">
+              <img src="${new URL(item.snapshot_url, safeApiBase())}" alt="snapshot" />
+              <div class="meta">${ts}</div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function renderAlerts(items = []) {
+      if (!items.length) {
+        alertList.innerHTML = `<div class="empty">暂无告警</div>`;
+        return;
+      }
+      alertList.innerHTML = items
+        .map((item) => {
+          const ts = new Date(item.alert_time).toLocaleString();
+          const tone = item.handled ? "tone-ok" : "tone-danger";
+          return `
+            <div class="alert-item">
+              <div class="${tone}">${item.handled ? "已处理" : "未处理"} · ${item.alert_type}</div>
+              <div>${ts}</div>
+              <div>${item.details || "-"}</div>
+              <div class="actions">
+                ${
+                  item.handled
+                    ? `<span class="empty">备注：${item.handled_note || "-"}</span>`
+                    : `<button class="secondary" data-handle-alert="${item.id}">标记已处理</button>`
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function formatFileSize(bytes = 0) {
+      const value = Number(bytes || 0);
+      if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)}MB`;
+      if (value >= 1024) return `${(value / 1024).toFixed(1)}KB`;
+      return `${value}B`;
+    }
+
+    function renderLiveCamera(cameraLive, recordings = []) {
+      showCameraFallback(cameraLive);
+      if (liveCameraVideo.srcObject && state.cameraConnectedAt) {
+        updateCameraRealtimeState("实时传输中", "tone-ok");
+      } else if (cameraLive?.frame_url) {
+        updateCameraRealtimeState("WebRTC未连接，显示截图兜底", "tone-warn");
+      }
+
+      const active = recordings.find((item) => item.status === "recording");
+      if (active) {
+        recordingState.className = "metric tone-ok";
+        recordingState.textContent = `录像状态：录制中 | 分片 ${active.chunks || 0} | ${formatFileSize(active.size_bytes)}`;
+      } else if (recordings.length) {
+        const latest = recordings[0];
+        recordingState.className = "metric";
+        recordingState.textContent = `录像状态：待机 | 最近结束 ${latest.ended_at ? new Date(latest.ended_at).toLocaleTimeString() : "-"}`;
+      } else {
+        recordingState.className = "metric";
+        recordingState.textContent = "录像状态：待机";
+      }
+
+      if (!recordings.length) {
+        recordingList.innerHTML = `<div class="empty">暂无录像文件</div>`;
+        return;
+      }
+
+      recordingList.innerHTML = recordings.map((item) => {
+        const started = item.started_at ? new Date(item.started_at).toLocaleTimeString() : "-";
+        const ended = item.ended_at ? new Date(item.ended_at).toLocaleTimeString() : "录制中";
+        const link = item.file_url
+          ? `<a href="${new URL(item.file_url, safeApiBase())}" target="_blank" rel="noreferrer">打开录像</a>`
+          : "-";
+        return `
+          <div class="recording-item">
+            <div>${item.status === "recording" ? "录制中" : "已结束"} · ${started} - ${ended}</div>
+            <div>${formatFileSize(item.size_bytes)} · 分片 ${item.chunks || 0} · ${link}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function refreshMonitor() {
+      const data = await fetchApi("/api/monitor/overview", { method: "GET" }, true);
+      const onlineText = data.client.online ? "在线" : "离线";
+      clientState.textContent = `客户端状态：${onlineText}`;
+      monitorSummary.textContent =
+        `状态: ${onlineText} | IP: ${data.client.ip || "-"} | 已观看: ${Math.floor((data.watch.duration_sec || 0) / 60)} 分钟 | 今日登录: ${data.watch.today_login_count}`;
+      renderLiveCamera(data.camera_live, data.camera_recordings || []);
+      renderSnapshots(data.snapshots || []);
+      renderAlerts(data.alerts || []);
+    }
+
+    function stopPreview() {
+      if (!state.previewStream) return;
+      for (const track of state.previewStream.getTracks()) track.stop();
+      state.previewStream = null;
+      previewVideo.srcObject = null;
+      previewVideo.style.display = "none";
+      previewOverlay.classList.remove("enabled");
+      regionBox.style.display = "none";
+      previewEmpty.style.display = "block";
+    }
+
+    async function startPreview(sourceId) {
+      stopPreview();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: "desktop",
+            chromeMediaSourceId: sourceId,
+            maxFrameRate: 5
+          }
+        }
+      });
+
+      state.previewStream = stream;
+      previewVideo.srcObject = stream;
+      previewVideo.style.display = "block";
+      if (state.regionDrawMode) previewOverlay.classList.add("enabled");
+      previewEmpty.style.display = "none";
+    }
+
+    function getVideoRenderRect() {
+      const overlayRect = previewOverlay.getBoundingClientRect();
+      const cw = previewVideo.clientWidth || previewOverlay.clientWidth || overlayRect.width || 0;
+      const ch = previewVideo.clientHeight || previewOverlay.clientHeight || overlayRect.height || 0;
+      const fallbackWidth = Number(state.selectedSource?.display?.width || $("regionW").value || 1920);
+      const fallbackHeight = Number(state.selectedSource?.display?.height || $("regionH").value || 1080);
+      const vw = previewVideo.videoWidth || fallbackWidth;
+      const vh = previewVideo.videoHeight || fallbackHeight;
+      if (!cw || !ch || !vw || !vh) {
+        return { left: 0, top: 0, width: cw, height: ch, videoWidth: vw || cw, videoHeight: vh || ch };
+      }
+      const scale = Math.min(cw / vw, ch / vh);
+      const width = vw * scale;
+      const height = vh * scale;
+      const left = (cw - width) / 2;
+      const top = (ch - height) / 2;
+      return { left, top, width, height, videoWidth: vw, videoHeight: vh };
+    }
+
+    function clampToVideoArea(x, y, rect) {
+      return {
+        x: Math.min(rect.left + rect.width, Math.max(rect.left, x)),
+        y: Math.min(rect.top + rect.height, Math.max(rect.top, y))
+      };
+    }
+
+    function selectionToRegion(selection) {
+      const rect = getVideoRenderRect();
+      const sourceWidth = Number(state.selectedSource?.display?.width || rect.videoWidth || 1920);
+      const sourceHeight = Number(state.selectedSource?.display?.height || rect.videoHeight || 1080);
+      const sourceX = Number(state.selectedSource?.display?.x || 0);
+      const sourceY = Number(state.selectedSource?.display?.y || 0);
+
+      if (!rect.width || !rect.height) {
+        return {
+          x: sourceX,
+          y: sourceY,
+          width: Math.max(16, Math.floor(sourceWidth * 0.5)),
+          height: Math.max(16, Math.floor(sourceHeight * 0.5))
+        };
+      }
+
+      const nx = (selection.left - rect.left) / rect.width;
+      const ny = (selection.top - rect.top) / rect.height;
+      const nw = selection.width / rect.width;
+      const nh = selection.height / rect.height;
+
+      return {
+        x: Math.floor(sourceX + nx * sourceWidth),
+        y: Math.floor(sourceY + ny * sourceHeight),
+        width: Math.max(16, Math.floor(nw * sourceWidth)),
+        height: Math.max(16, Math.floor(nh * sourceHeight))
+      };
+    }
+
+    function renderRegionSelection(selection) {
+      regionBox.style.display = "block";
+      regionBox.style.left = `${selection.left}px`;
+      regionBox.style.top = `${selection.top}px`;
+      regionBox.style.width = `${selection.width}px`;
+      regionBox.style.height = `${selection.height}px`;
+    }
+
+    async function loadSources() {
+      const mode = $("captureMode").value;
+      const rows = await serverBridge.listCaptureSources(mode === "region" ? "screen" : mode);
+      sourceList.innerHTML = "";
+
+      rows.forEach((row, index) => {
+        const el = document.createElement("div");
+        el.className = "source-item";
+        el.dataset.id = row.id;
+        el.innerHTML = `
+          <img alt="thumb" src="${row.thumbnail || row.app_icon || ""}" />
+          <div class="source-name">${row.name || row.id}</div>
+        `;
+        el.addEventListener("click", async () => {
+          document.querySelectorAll(".source-item").forEach((node) => node.classList.remove("active"));
+          el.classList.add("active");
+          state.selectedSource = row;
+          addLog(`已选择采集源：${row.name}`);
+          try {
+            await startPreview(row.id);
+          } catch (error) {
+            addLog(`预览失败: ${error.message}`);
+          }
+        });
+        sourceList.appendChild(el);
+
+        if (!state.selectedSource && index === 0) {
+          state.selectedSource = row;
+          el.classList.add("active");
+          startPreview(row.id).catch(() => {});
+        }
+      });
+    }
+
+    function parseRegionInputs() {
+      const x = Number($("regionX").value || 0);
+      const y = Number($("regionY").value || 0);
+      const width = Number($("regionW").value || 0);
+      const height = Number($("regionH").value || 0);
+      if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+        throw new Error("框选范围无效，请检查 X/Y/宽/高");
+      }
+      return {
+        x: Math.floor(Math.max(0, x)),
+        y: Math.floor(Math.max(0, y)),
+        width: Math.floor(width),
+        height: Math.floor(height)
+      };
+    }
+
+    function applyCaptureModeUI() {
+      const mode = $("captureMode").value;
+      const isRegion = mode === "region";
+      $("regionRow").style.display = isRegion ? "flex" : "none";
+      $("refreshSourcesBtn").textContent = isRegion ? "刷新屏幕源" : "刷新采集源";
+      previewEmpty.textContent = isRegion ? "请先选择屏幕源，再设置框选范围" : "请先选择采集源";
+      state.regionDrawMode = isRegion;
+      previewOverlay.classList.toggle("enabled", isRegion);
+      regionBox.style.display = isRegion ? regionBox.style.display : "none";
+    }
+
+    async function initStreamOptions() {
+      const options = await fetchApi("/api/stream/options", { method: "GET" }, true);
+      const runtime = await fetchApi("/api/stream/runtime", { method: "GET" }, true);
+
+      const setSelect = (id, values, selected) => {
+        const select = $(id);
+        select.innerHTML = "";
+        values.forEach((value) => {
+          const option = document.createElement("option");
+          option.value = String(value);
+          option.textContent = String(value);
+          if (String(value) === String(selected)) option.selected = true;
+          select.appendChild(option);
+        });
+      };
+
+      setSelect("resolutionSelect", options.resolutions, runtime.config.resolution);
+      setSelect("fpsSelect", options.fps, runtime.config.fps);
+      setSelect("bitrateSelect", options.bitrates, runtime.config.bitrate);
+      // Sync the capture-mode select to the runtime's current source so a
+      // page reload (or operator that opened the dev tools after starting
+      // a stream) doesn't show "全屏捕获" in the dropdown while the
+      // server is actually pushing 框选范围. The change listener also
+      // writes this back, so this is the only initialization needed.
+      $("captureMode").value = runtime.source?.mode || $("captureMode").value;
+      state.lastCaptureMode = $("captureMode").value;
+      renderRuntime(runtime);
+    }
+
+    async function ensureLocalAudio() {
+      if (state.localAudioStream) return state.localAudioStream;
+      state.localAudioStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        },
+        video: false
+      });
+      return state.localAudioStream;
+    }
+
+    async function ensurePeer() {
+      if (state.peer) return state.peer;
+      const pc = new RTCPeerConnection({ iceServers: state.runtime.webrtcIceServers });
+      const stream = await ensureLocalAudio();
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || !state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) return;
+        state.wsSignal.send(
+          JSON.stringify({
+            type: "ice-candidate",
+            from: "server",
+            to: "client",
+            candidate: event.candidate,
+            session_id: state.activeSessionId
+          })
+        );
+      };
+
+      pc.ontrack = (event) => {
+        $("remoteAudio").srcObject = event.streams[0];
+      };
+
+      state.peer = pc;
+      return pc;
+    }
+
+    function closePeer() {
+      if (state.peer) state.peer.close();
+      state.peer = null;
+      $("remoteAudio").srcObject = null;
+    }
+
+    function updateVoiceState(message, tone = "tone-ok") {
+      voiceState.className = `metric ${tone}`;
+      const timer =
+        state.callStartedAt ? ` | 通话时长 ${Math.max(0, Math.floor((Date.now() - state.callStartedAt) / 1000))}s` : "";
+      voiceState.textContent = `语音状态：${message}${timer}`;
+    }
+
+    async function sendSignal(payload) {
+      if (!state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) {
+        throw new Error("信令通道未连接");
+      }
+      state.wsSignal.send(JSON.stringify(payload));
+    }
+
+    function waitForSignalOpen(timeoutMs = 5000) {
+      if (state.wsSignal?.readyState === WebSocket.OPEN) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const startedAt = Date.now();
+        const timer = setInterval(() => {
+          if (state.wsSignal?.readyState === WebSocket.OPEN) {
+            clearInterval(timer);
+            resolve(true);
+            return;
+          }
+          if (Date.now() - startedAt >= timeoutMs) {
+            clearInterval(timer);
+            resolve(false);
+          }
+        }, 100);
+      });
+    }
+
+    function updateCameraRealtimeState(message, tone = "tone-ok") {
+      const timer =
+        state.cameraConnectedAt ? ` | 已连接 ${Math.max(0, Math.floor((Date.now() - state.cameraConnectedAt) / 1000))}s` : "";
+      cameraRealtimeState.className = `metric ${tone}`;
+      cameraRealtimeState.textContent = `实时视频：${message}${timer}`;
+    }
+
+    function showCameraFallback(cameraLive) {
+      if (liveCameraVideo.srcObject) return;
+      if (cameraLive?.frame_url) {
+        const url = new URL(cameraLive.frame_url, safeApiBase());
+        url.searchParams.set("t", String(Date.now()));
+        liveCameraFallbackImage.src = url.toString();
+        liveCameraFallbackImage.classList.remove("hidden");
+        liveCameraEmpty.classList.add("hidden");
+        return;
+      }
+      liveCameraFallbackImage.classList.add("hidden");
+      liveCameraEmpty.classList.remove("hidden");
+    }
+
+    function closeCameraPeer(reason = "已断开") {
+      if (state.cameraPeer) state.cameraPeer.close();
+      state.cameraPeer = null;
+      state.cameraConnectedAt = null;
+      state.cameraPendingCandidates = [];
+      liveCameraVideo.srcObject = null;
+      liveCameraVideo.classList.add("hidden");
+      liveCameraEmpty.classList.remove("hidden");
+      updateCameraRealtimeState(reason, "tone-warn");
+    }
+
+    async function ensureCameraPeer() {
+      if (state.cameraPeer) return state.cameraPeer;
+      const pc = new RTCPeerConnection({ iceServers: state.runtime.webrtcIceServers });
+
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || !state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) return;
+        state.wsSignal.send(JSON.stringify({
+          type: "camera-ice",
+          from: "server",
+          to: "client",
+          candidate: event.candidate,
+          session_id: state.activeSessionId || Number($("sessionInput").value || 1)
+        }));
+      };
+
+      pc.ontrack = (event) => {
+        const stream = event.streams?.[0] || new MediaStream([event.track]);
+        liveCameraVideo.srcObject = stream;
+        liveCameraVideo.classList.remove("hidden");
+        liveCameraFallbackImage.classList.add("hidden");
+        liveCameraEmpty.classList.add("hidden");
+        if (!state.cameraConnectedAt) state.cameraConnectedAt = Date.now();
+        updateCameraRealtimeState("实时传输中", "tone-ok");
+        addLog("客户端实时摄像头视频已接入");
+      };
+
+      pc.onconnectionstatechange = () => {
+        const status = pc.connectionState || "unknown";
+        if (status === "connected") {
+          if (!state.cameraConnectedAt) state.cameraConnectedAt = Date.now();
+          updateCameraRealtimeState("实时传输中", "tone-ok");
+        } else if (["failed", "disconnected", "closed"].includes(status)) {
+          closeCameraPeer(`连接${status}`);
+        } else {
+          updateCameraRealtimeState(`连接中(${status})`, "tone-warn");
+        }
+      };
+
+      state.cameraPeer = pc;
+      return pc;
+    }
+
+    async function addCameraIceCandidate(candidate) {
+      if (!candidate) return;
+      if (!state.cameraPeer || !state.cameraPeer.remoteDescription) {
+        state.cameraPendingCandidates.push(candidate);
+        return;
+      }
+      await state.cameraPeer.addIceCandidate(candidate).catch(() => {});
+    }
+
+    async function flushCameraIceCandidates() {
+      if (!state.cameraPeer || !state.cameraPeer.remoteDescription) return;
+      const queued = state.cameraPendingCandidates.splice(0);
+      for (const candidate of queued) {
+        await state.cameraPeer.addIceCandidate(candidate).catch(() => {});
+      }
+    }
+
+    async function createAndSendOffer() {
+      const pc = await ensurePeer();
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await sendSignal({
+        type: "offer",
+        from: "server",
+        to: "client",
+        sdp: offer.sdp,
+        session_id: state.activeSessionId
+      });
+    }
+
+    function closeScreenPeer({ notify = false, reason = "stopped" } = {}) {
+      if (notify && state.wsSignal?.readyState === WebSocket.OPEN) {
+        state.wsSignal.send(JSON.stringify({
+          type: "screen-stop",
+          from: "server",
+          to: "client",
+          session_id: state.activeSessionId || Number($("sessionInput").value || 1),
+          reason
+        }));
+      }
+      if (state.screenPeer) state.screenPeer.close();
+      state.screenPeer = null;
+      state.screenPendingCandidates = [];
+      state.screenConnectedAt = null;
+      state.activeStreamMode = null;
+      if (state.screenStream) {
+        state.screenStream.getTracks().forEach((track) => track.stop());
+      }
+      state.screenStream = null;
+    }
+
+    async function ensureAppScreenStream(sourceId) {
+      if (state.screenStream) return state.screenStream;
+      if (!sourceId) throw new Error("应用窗口源为空，请重新选择应用");
+      const fps = Number($("fpsSelect").value || 15);
+      state.screenStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: "desktop",
+            chromeMediaSourceId: sourceId,
+            maxFrameRate: Math.max(5, fps)
+          }
+        }
+      });
+      const [track] = state.screenStream.getVideoTracks();
+      if (track) {
+        track.onended = () => {
+          addLog("应用后台捕获轨道已结束");
+          closeScreenPeer({ notify: true, reason: "track-ended" });
+        };
+      }
+      return state.screenStream;
+    }
+
+    async function ensureScreenPeer(sourceId) {
+      if (state.screenPeer) return state.screenPeer;
+      const stream = await ensureAppScreenStream(sourceId);
+      const pc = new RTCPeerConnection({ iceServers: state.runtime.webrtcIceServers });
+      stream.getVideoTracks().forEach((track) => {
+        const sender = pc.addTrack(track, stream);
+        const params = sender.getParameters();
+        params.encodings = params.encodings && params.encodings.length ? params.encodings : [{}];
+        params.encodings[0].maxBitrate = Math.max(300000, Number($("bitrateSelect").value || 1500) * 1000);
+        sender.setParameters(params).catch(() => {});
+      });
+
+      pc.onicecandidate = (event) => {
+        if (!event.candidate || !state.wsSignal || state.wsSignal.readyState !== WebSocket.OPEN) return;
+        state.wsSignal.send(JSON.stringify({
+          type: "screen-ice",
+          from: "server",
+          to: "client",
+          candidate: event.candidate,
+          session_id: state.activeSessionId || Number($("sessionInput").value || 1)
+        }));
+      };
+
+      pc.onconnectionstatechange = () => {
+        const status = pc.connectionState || "unknown";
+        if (status === "connected") {
+          if (!state.screenConnectedAt) state.screenConnectedAt = Date.now();
+          addLog("应用后台捕获已通过 WebRTC 连接客户端");
+        } else if (["failed", "disconnected", "closed"].includes(status)) {
+          addLog(`应用后台捕获连接${status}`);
+          closeScreenPeer({ notify: false, reason: status });
+        }
+      };
+
+      state.screenPeer = pc;
+      return pc;
+    }
+
+    async function addScreenIceCandidate(candidate) {
+      if (!candidate) return;
+      if (!state.screenPeer || !state.screenPeer.remoteDescription) {
+        state.screenPendingCandidates.push(candidate);
+        return;
+      }
+      await state.screenPeer.addIceCandidate(candidate).catch(() => {});
+    }
+
+    async function flushScreenIceCandidates() {
+      if (!state.screenPeer || !state.screenPeer.remoteDescription) return;
+      const queued = state.screenPendingCandidates.splice(0);
+      for (const candidate of queued) {
+        await state.screenPeer.addIceCandidate(candidate).catch(() => {});
+      }
+    }
+
+    async function startAppWebrtcStream() {
+      if (!state.selectedSource) throw new Error("请先选择应用窗口");
+      addLog(`[应用后台捕获] 启动: sourceId=${state.selectedSource.id} name=${state.selectedSource.name}`);
+      const ready = await waitForSignalOpen(5000);
+      addLog(`[应用后台捕获] 信令通道状态: ${ready ? "OPEN" : "TIMEOUT"}`);
+      if (!ready) throw new Error("信令通道未连接，请确认客户端已进入观看界面");
+      closeScreenPeer({ notify: true, reason: "restart" });
+      await fetchApi("/api/stream/stop", { method: "POST" }, true).catch(() => {});
+      state.activeSessionId = Number($("sessionInput").value || state.activeSessionId || 1);
+      try {
+        const pc = await ensureScreenPeer(state.selectedSource.id);
+        addLog(`[应用后台捕获] RTCPeerConnection 已建立`);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        addLog(`[应用后台捕获] 已创建 offer, sdp.length=${offer.sdp?.length || 0}`);
+        await sendSignal({
+          type: "screen-offer",
+          from: "server",
+          to: "client",
+          sdp: offer.sdp,
+          source_name: state.selectedSource.name,
+          session_id: state.activeSessionId
+        });
+        addLog(`[应用后台捕获] 已向 client 发送 screen-offer`);
+        state.activeStreamMode = "webrtc-app";
+        streamRuntime.className = "metric tone-ok";
+        streamRuntime.textContent = `状态: webrtc-streaming | 源: app/${state.selectedSource.name} | 应用后台捕获中`;
+        addLog(`已启动应用后台捕获(WebRTC): ${state.selectedSource.name}`);
+      } catch (error) {
+        addLog(`[应用后台捕获] 失败: ${error.message}`);
+        throw error;
+      }
+    }
+
+    async function handleSignalMessage(data) {
+      if (!data || typeof data !== "object") return;
+
+      if (data.type === "call-request" && data.from === "client") {
+        state.incomingSessionId = Number(data.session_id || 0) || 1;
+        incomingText.textContent = `客户端来电，会话ID=${state.incomingSessionId}`;
+        incomingBox.style.display = "block";
+        updateVoiceState("收到客户端来电", "tone-warn");
+        return;
+      }
+
+      if (data.type === "call-accept" && data.from === "client") {
+        state.callStartedAt = Date.now();
+        updateVoiceState("客户端已接听，建立音频中...");
+        await createAndSendOffer();
+        return;
+      }
+
+      if (data.type === "call-reject") {
+        closePeer();
+        state.callStartedAt = null;
+        updateVoiceState("对方拒绝接听", "tone-danger");
+        return;
+      }
+
+      if (data.type === "offer" && data.from === "client") {
+        const pc = await ensurePeer();
+        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sendSignal({
+          type: "answer",
+          from: "server",
+          to: "client",
+          sdp: answer.sdp,
+          session_id: state.activeSessionId
+        });
+        state.callStartedAt = Date.now();
+        updateVoiceState("通话中");
+        return;
+      }
+
+      if (data.type === "answer" && data.from === "client") {
+        if (!state.peer) return;
+        await state.peer.setRemoteDescription({ type: "answer", sdp: data.sdp });
+        state.callStartedAt = Date.now();
+        updateVoiceState("通话中");
+        return;
+      }
+
+      if (data.type === "ice-candidate" && data.from === "client" && state.peer && data.candidate) {
+        await state.peer.addIceCandidate(data.candidate).catch(() => {});
+        return;
+      }
+
+      if (data.type === "camera-offer" && data.from === "client") {
+        state.activeSessionId = Number(data.session_id || state.activeSessionId || $("sessionInput").value || 1);
+        closeCameraPeer("重新建立连接");
+        const pc = await ensureCameraPeer();
+        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+        await flushCameraIceCandidates();
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sendSignal({
+          type: "camera-answer",
+          from: "server",
+          to: "client",
+          sdp: answer.sdp,
+          session_id: state.activeSessionId
+        });
+        updateCameraRealtimeState("正在建立实时视频...", "tone-warn");
+        return;
+      }
+
+      if (data.type === "camera-ice" && data.from === "client") {
+        await addCameraIceCandidate(data.candidate);
+        return;
+      }
+
+      if (data.type === "screen-answer" && data.from === "client") {
+        if (!state.screenPeer) return;
+        await state.screenPeer.setRemoteDescription({ type: "answer", sdp: data.sdp });
+        await flushScreenIceCandidates();
+        addLog("客户端已接收应用后台捕获流");
+        return;
+      }
+
+      if (data.type === "screen-ice" && data.from === "client") {
+        await addScreenIceCandidate(data.candidate);
+        return;
+      }
+
+      if (data.type === "camera-stop" && data.from === "client") {
+        closeCameraPeer("客户端已停止");
+        return;
+      }
+
+      if (data.type === "call-end" && data.from === "client") {
+        closePeer();
+        state.callStartedAt = null;
+        state.activeSessionId = null;
+        updateVoiceState("通话已结束", "tone-danger");
+      }
+    }
+
+    function connectSockets() {
+      const statusWsUrl = wsUrlFromHttp(safeApiBase(), "/ws/status");
+      const signalWsUrl = wsUrlFromHttp(safeApiBase(), "/ws/signaling");
+
+      state.wsStatus = new WebSocket(statusWsUrl);
+      state.wsStatus.onmessage = (event) => {
+        const data = JSON.parse(event.data || "{}");
+        if (data.type === "stream-runtime" && data.runtime) renderRuntime(data.runtime);
+        if (data.type === "stream-status") {
+          addLog(`流状态更新: ${data.status}, viewer=${data.viewerCount ?? 0}`);
+        }
+      };
+
+      state.wsSignal = new WebSocket(signalWsUrl);
+      state.wsSignal.onopen = () => {
+        state.wsSignal.send(JSON.stringify({ type: "register", role: "server" }));
+        addLog("信令通道已连接");
+      };
+      state.wsSignal.onmessage = async (event) => {
+        const data = JSON.parse(event.data || "{}");
+        handleSignalMessage(data).catch((error) => addLog(`语音处理失败: ${error.message}`));
+      };
+      state.wsSignal.onclose = () => addLog("信令通道已断开");
+    }
+
+    async function bindActions() {
+      $("addTargetIpBtn").addEventListener("click", addTargetIpFromInput);
+      $("saveTargetTempBtn").addEventListener("click", () => {
+        saveClientAccess(false).catch((error) => addLog(`临时保存目标IP失败: ${error.message}`));
+      });
+      $("saveTargetPermanentBtn").addEventListener("click", () => {
+        saveClientAccess(true).catch((error) => addLog(`永久保存目标IP失败: ${error.message}`));
+      });
+      $("targetIpInput").addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        addTargetIpFromInput();
+      });
+      $("targetIpList").addEventListener("input", (event) => {
+        if (!event.target.classList.contains("target-ip-row-input")) return;
+        state.targetIps = collectTargetIpsFromRows();
+      });
+      $("targetIpList").addEventListener("click", (event) => {
+        const btn = event.target.closest("button[data-action]");
+        if (!btn) return;
+        const index = Number(btn.dataset.index || -1);
+        if (btn.dataset.action === "remove") {
+          state.targetIps = collectTargetIpsFromRows().filter((_ip, itemIndex) => itemIndex !== index);
+          renderTargetIpList();
+          addLog("已从清单移除一条客户端 IP，请选择临时保存或永久保存后生效");
+          return;
+        }
+        if (btn.dataset.action === "save-temp") {
+          saveClientAccess(false).catch((error) => addLog(`临时保存目标IP失败: ${error.message}`));
+          return;
+        }
+        if (btn.dataset.action === "save-permanent") {
+          saveClientAccess(true).catch((error) => addLog(`永久保存目标IP失败: ${error.message}`));
+        }
+      });
+      $("refreshSourcesBtn").addEventListener("click", () => loadSources().catch((error) => addLog(error.message)));
+      $("drawRegionBtn").addEventListener("click", () => {
+        if ($("captureMode").value !== "region") {
+          $("captureMode").value = "region";
+          state.selectedSource = null;
+          stopPreview();
+          applyCaptureModeUI();
+          loadSources().catch((error) => addLog(error.message));
+        }
+        state.regionDrawMode = true;
+        previewOverlay.classList.toggle("enabled", true);
+        addLog("已进入鼠标框选模式，请在预览区按住鼠标左键拖拽");
+      });
+      $("exportDiagBtn").addEventListener("click", async () => {
+        try {
+          addLog("正在生成诊断报告，请稍候...");
+          const result = await serverBridge.exportDiagnosticReport();
+          if (!result) {
+            addLog("导出已取消");
+            return;
+          }
+          const sizeMb = (Number(result.size || 0) / 1024 / 1024).toFixed(2);
+          addLog(`诊断报告已导出: ${result.filePath} (${sizeMb}MB, ${result.strategy})`);
+          window.alert("诊断报告已生成，请发送该 zip 给技术支持。");
+        } catch (error) {
+          addLog(`导出诊断报告失败: ${error.message}`);
+          window.alert(`导出失败: ${error.message}`);
+        }
+      });
+      $("captureMode").addEventListener("change", () => {
+        // Switching capture mode mid-stream is a known footgun: the current
+        // ffmpeg is still running with the old mode, so the new start
+        // races the in-flight stop() and trips Conversion failed on the
+        // broker. Block the change while streaming and tell the operator
+        // to stop the stream first.
+        const runtimeState = state.runtime?.state;
+        if (runtimeState === "streaming" || runtimeState === "reconnecting" || runtimeState === "starting") {
+          const original = state.lastCaptureMode || "screen";
+          $("captureMode").value = original;
+          const label = original === "screen" ? "全屏捕获" : "框选范围捕获";
+          window.alert(`请先停止当前推流，再切换采集模式（已切回：${label}）。`);
+          return;
+        }
+        state.lastCaptureMode = $("captureMode").value;
+        state.selectedSource = null;
+        stopPreview();
+        applyCaptureModeUI();
+        loadSources().catch((error) => addLog(error.message));
+      });
+
+      previewOverlay.addEventListener("pointerdown", (event) => {
+        if (!state.regionDrawMode || $("captureMode").value !== "region") return;
+        event.preventDefault();
+        previewOverlay.setPointerCapture?.(event.pointerId);
+        const rect = previewOverlay.getBoundingClientRect();
+        const vr = getVideoRenderRect();
+        const start = clampToVideoArea(event.clientX - rect.left, event.clientY - rect.top, vr);
+        state.regionDrag = { startX: start.x, startY: start.y };
+        renderRegionSelection({ left: start.x, top: start.y, width: 1, height: 1 });
+      });
+
+      previewOverlay.addEventListener("pointermove", (event) => {
+        if (!state.regionDrag) return;
+        const rect = previewOverlay.getBoundingClientRect();
+        const vr = getVideoRenderRect();
+        const current = clampToVideoArea(event.clientX - rect.left, event.clientY - rect.top, vr);
+        const left = Math.min(state.regionDrag.startX, current.x);
+        const top = Math.min(state.regionDrag.startY, current.y);
+        const width = Math.max(1, Math.abs(current.x - state.regionDrag.startX));
+        const height = Math.max(1, Math.abs(current.y - state.regionDrag.startY));
+        renderRegionSelection({ left, top, width, height });
+      });
+
+      const finishRegionDrag = () => {
+        if (!state.regionDrag) return;
+        const left = Number.parseFloat(regionBox.style.left || "0");
+        const top = Number.parseFloat(regionBox.style.top || "0");
+        const width = Number.parseFloat(regionBox.style.width || "0");
+        const height = Number.parseFloat(regionBox.style.height || "0");
+        state.regionDrag = null;
+        if (width < 4 || height < 4) return;
+        const region = selectionToRegion({ left, top, width, height });
+        setRegionInputs(region);
+        addLog(`框选完成: x=${region.x}, y=${region.y}, w=${region.width}, h=${region.height}`);
+      };
+
+      previewOverlay.addEventListener("pointerup", finishRegionDrag);
+      previewOverlay.addEventListener("pointercancel", finishRegionDrag);
+      previewOverlay.addEventListener("pointerleave", (event) => {
+        if (event.buttons === 0) finishRegionDrag();
+      });
+      previewOverlay.addEventListener("pointercancel", finishRegionDrag);
+
+      // After a "Conversion failed" the server stopped with no automatic
+      // retry. NodeMediaServer may still hold the previous publisher
+      // session for a few seconds, so block a manual retry during the
+      // cooldown window to give the broker time to clean up.
+      const RESTART_COOLDOWN_MS = 5000;
+      let lastStartAttemptAt = 0;
+      $("startBtn").addEventListener("click", async () => {
+        if (!state.selectedSource) {
+          addLog("请先选择采集源");
+          return;
+        }
+        // Reject clicking 开始推流 while a previous ffmpeg is still
+        // running. The captureMode guard above already blocks changing
+        // the mode mid-stream, but the operator can still click 开始
+        // again with the same mode — that races the in-flight stop and
+        // trips Conversion failed on the broker. Force them to stop
+        // first.
+        const runtimeState = state.runtime?.state;
+        if (runtimeState === "streaming" || runtimeState === "reconnecting" || runtimeState === "starting") {
+          addLog("推流正在进行中，请先点击「停止推流」再开始新推流");
+          window.alert("推流正在进行中，请先点击「停止推流」再开始新推流。");
+          return;
+        }
+        const now = Date.now();
+        // Honor a "Conversion failed" cooldown regardless of which path
+        // triggered it. state.lastStreamErrorAt is bumped from renderRuntime
+        // when a stopped state with a "Conversion failed" error is rendered.
+        const sinceError = now - (state.lastStreamErrorAt || 0);
+        if (state.lastStreamErrorAt && sinceError < RESTART_COOLDOWN_MS) {
+          const wait = Math.ceil((RESTART_COOLDOWN_MS - sinceError) / 1000);
+          addLog(`检测到上一次的推流错误，请等待 ${wait} 秒后再重试`);
+          return;
+        }
+        // Generic debounce so that double-clicks / accidental repeats
+        // don't slam the broker with rapid /api/stream/start requests.
+        if (now - lastStartAttemptAt < 1000) {
+          addLog("操作太频繁，请稍候再试");
+          return;
+        }
+        lastStartAttemptAt = now;
+        // Both "screen"/"region" and "app"/"window" capture now go through the
+        // same ffmpeg → RTMP → HTTP-FLV pipeline so that viewers connecting
+        // after the stream has started can still receive frames (HTTP-FLV is
+        // a pull-from-cache model, unlike the previous WebRTC path which
+        // required the client to be in the room before the offer was sent).
+        const payload = {
+          captureMode: $("captureMode").value,
+          sourceId: state.selectedSource.id,
+          sourceName: state.selectedSource.name,
+          sourceTitleCandidates: state.selectedSource.capture_titles || state.selectedSource.captureTitles || [state.selectedSource.name],
+          resolution: $("resolutionSelect").value,
+          fps: Number($("fpsSelect").value),
+          bitrate: Number($("bitrateSelect").value)
+        };
+        if (payload.captureMode === "region") {
+          payload.region = parseRegionInputs();
+        }
+        try {
+          streamRuntime.className = "metric tone-warn";
+          streamRuntime.textContent = `状态: starting | 源: ${payload.captureMode}/${payload.sourceName}`;
+          await fetchApi("/api/stream/start", { method: "POST", body: JSON.stringify(payload) }, true);
+          const regionText = payload.region
+            ? ` (${payload.region.x},${payload.region.y},${payload.region.width},${payload.region.height})`
+            : "";
+          addLog(`已发送开始推流: ${payload.captureMode}/${payload.sourceName}${regionText}`);
+        } catch (error) {
+          addLog(`开始推流失败: ${error.message}`);
+          streamRuntime.className = "metric tone-danger";
+          streamRuntime.textContent = `状态: error | 源: ${payload.captureMode}/${payload.sourceName} | 错误: ${error.message}`;
+          state.lastStreamErrorAt = Date.now();
+        }
+      });
+
+      $("stopBtn").addEventListener("click", async () => {
+        try {
+          closeScreenPeer({ notify: true, reason: "manual-stop" });
+          await fetchApi("/api/stream/stop", { method: "POST" }, true);
+          addLog("已发送停止推流");
+        } catch (error) {
+          addLog(`停止推流失败: ${error.message}`);
+        }
+      });
+
+      $("callBtn").addEventListener("click", async () => {
+        const sessionId = Number($("sessionInput").value || 1);
+        state.activeSessionId = sessionId;
+        await sendSignal({ type: "call-request", from: "server", to: "client", session_id: sessionId });
+        updateVoiceState("呼叫中...", "tone-warn");
+        addLog(`已发起语音呼叫，会话ID=${sessionId}`);
+      });
+
+      $("acceptBtn").addEventListener("click", async () => {
+        const sessionId = state.incomingSessionId || Number($("sessionInput").value || 1);
+        state.activeSessionId = sessionId;
+        await sendSignal({ type: "call-accept", from: "server", to: "client", session_id: sessionId });
+        incomingBox.style.display = "none";
+        updateVoiceState("已接听，等待客户端建立连接...");
+      });
+
+      $("rejectBtn").addEventListener("click", async () => {
+        const sessionId = state.incomingSessionId || Number($("sessionInput").value || 1);
+        await sendSignal({ type: "call-reject", from: "server", to: "client", session_id: sessionId });
+        incomingBox.style.display = "none";
+        state.incomingSessionId = null;
+        updateVoiceState("已拒绝来电", "tone-danger");
+      });
+
+      $("muteBtn").addEventListener("click", async () => {
+        const stream = await ensureLocalAudio();
+        state.isMuted = !state.isMuted;
+        stream.getAudioTracks().forEach((track) => {
+          track.enabled = !state.isMuted;
+        });
+        $("muteBtn").textContent = state.isMuted ? "取消静音" : "静音";
+        updateVoiceState(state.isMuted ? "本地静音中" : "本地麦克风开启", state.isMuted ? "tone-warn" : "tone-ok");
+      });
+
+      $("hangupBtn").addEventListener("click", async () => {
+        const sessionId = state.activeSessionId || Number($("sessionInput").value || 1);
+        await sendSignal({ type: "call-end", from: "server", to: "client", session_id: sessionId }).catch(() => {});
+        closePeer();
+        state.callStartedAt = null;
+        state.activeSessionId = null;
+        updateVoiceState("已挂断", "tone-danger");
+      });
+
+      alertList.addEventListener("click", async (event) => {
+        const btn = event.target.closest("button[data-handle-alert]");
+        if (!btn) return;
+        const alertId = Number(btn.getAttribute("data-handle-alert"));
+        if (!alertId) return;
+        const note = window.prompt("处理备注（可选）", "已人工确认");
+        await fetchApi(`/api/security/alerts/${alertId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ handled: true, handled_note: note || null })
+        }, true);
+        await refreshMonitor();
+      });
+    }
+
+    // Utility: wait for the embedded server to be reachable before making
+    // the first admin API calls. In packaged mode the Express server may take
+    // a moment after embedded_server_started before it starts accepting connections.
+    async function waitForServer(maxMs = 8000) {
+      const apiBase = safeApiBase();
+      const healthUrl = new URL("/api/health", apiBase);
+      const start = Date.now();
+      while (Date.now() - start < maxMs) {
+        try {
+          const r = await fetch(healthUrl, { signal: AbortSignal.timeout(2000) });
+          if (r.ok) return true;
+        } catch (_) {}
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      return false;
+    }
+
+    async function boot() {
+      if (!serverBridge || typeof serverBridge.getRuntime !== "function") {
+        throw new Error("服务端桥接初始化失败，请重启程序或重新安装");
+      }
+      state.runtime = await serverBridge.getRuntime();
+      await bindActions();
+      if (state.runtime.startupError) {
+        throw new Error(`服务端后台启动失败: ${state.runtime.startupError}`);
+      }
+      const clientApi = (state.runtime.externalApiBases || [])[0] || safeApiBase();
+      const clientFlv = (state.runtime.externalFlvBases || [])[0] || (state.runtime.flvBase || "http://127.0.0.1:8000");
+      runtimeSub.textContent = `本机控制: ${safeApiBase()} · 客户端访问: ${clientApi} / ${clientFlv}`;
+      applyCaptureModeUI();
+      // Wait for the server to be reachable before making the first batch
+      // of admin calls (initStreamOptions, loadClientAccess, refreshMonitor).
+      // This prevents 401 / connection-refused errors that happen when the
+      // Express server is still initializing.
+      await waitForServer();
+      try { await initStreamOptions(); } catch (e) { addLog("initStreamOptions failed: " + e.message); }
+      try { await loadClientAccess(); } catch (e) { addLog("loadClientAccess failed: " + e.message); }
+      try { await loadSources(); } catch (e) { addLog("loadSources failed: " + e.message); }
+      connectSockets();
+      try { await refreshMonitor(); } catch (e) { addLog("refreshMonitor failed: " + e.message); }
+
+      setInterval(() => refreshRuntime().catch(() => {}), 2000);
+      setInterval(() => refreshMonitor().catch(() => {}), 2000);
+      setInterval(() => {
+        if (state.callStartedAt) updateVoiceState("通话中");
+      }, 1000);
+    }
+
+    boot().catch((error) => {
+      addLog(`初始化失败: ${error.message}`);
+      runtimeSub.textContent = "初始化失败，请检查 server-app 日志";
+      // Also surface the error in the "目标客户端分配" panel so the
+      // operator can see it without opening DevTools.
+      const accessSummaryEl = $("accessSummary");
+      if (accessSummaryEl) {
+        accessSummaryEl.textContent = `初始化失败: ${error.message}`;
+        accessSummaryEl.classList.add("tone-danger");
+      }
+    });
+  </script>
+</body>
+</html>
