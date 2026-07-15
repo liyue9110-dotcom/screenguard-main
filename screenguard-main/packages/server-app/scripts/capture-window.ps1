@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿# capture-window.ps1
+# capture-window.ps1
 # 使用 Win32 PrintWindow + PW_RENDERFULLCONTENT 抓取指定窗口画面（BMP 帧流输出到 stdout）
 # 支持窗口最小化/隐藏时的抓取
 # 用法: powershell.exe -NoProfile -ExecutionPolicy Bypass -File capture-window.ps1 `

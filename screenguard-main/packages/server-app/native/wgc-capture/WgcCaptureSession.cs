@@ -12,8 +12,11 @@ namespace WgcCapture;
 /// <summary>
 /// 通过原生 COM 接口实现 WGC 窗口捕获。
 /// 输入：HWND 句柄 + 帧率/尺寸参数。
-/// 输出：stdout 二进制流 [4 字节 LE 长度][BMP 数据] ...
-/// 适配 ScreenGuard 推流管道的 image2pipe 接口。
+/// 输出：stdout 二进制流。
+///   bmp 模式: [4 字节 LE 长度][BMP 数据] ...  (兼容 FFmpeg image2pipe)
+///   raw 模式: [4 字节 LE 帧长度][4 字节 LE 宽度][4 字节 LE 高度][4 字节 LE RowPitch][BGRA 原始数据] ...
+///     适配 FFmpeg rawvideo: -f rawvideo -pixel_format bgra -video_size WxH -i pipe:0
+/// 适配 ScreenGuard 推流管道的输入接口。
 /// </summary>
 public sealed class WgcCaptureSession : IDisposable
 {
@@ -37,21 +40,42 @@ public sealed class WgcCaptureSession : IDisposable
     private int _droppedCount;
     private volatile bool _stopped;
     private readonly object _writeLock = new();
+    private bool _outputRaw;
 
-    private const long StallTimeoutTicks = 30L * 10_000_000L; // 30s
-    // Re-armable stall deadline. We let the session keep running for a long
-    // time even if the source window becomes static (e.g. a modal "Settings"
-    // dialog that isn't being redrawn). 10 minutes gives the operator plenty
-    // of time to switch the source / restart before we give up.
-    private static readonly long StallTimeoutTicksLong = 10L * 60L * 10_000_000L; // 10min
+    private const long StallTimeoutTicks = 30L * 10_000_000L;
+    private static readonly long StallTimeoutTicksLong = 10L * 60L * 10_000_000L;
     private const int PollSleepMs = 1;
-    private const int PixelFormatB8G8R8A8 = 87; // DirectXPixelFormat::B8G8R8A8UIntNormalized
+    private const int PixelFormatB8G8R8A8 = 87;
 
-    public void Start(IntPtr hwnd, int width, int height, int fps)
+    // P/Invoke for window dimensions
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINDOWPLACEMENT
+    {
+        public uint length;
+        public uint flags;
+        public uint showCmd;
+        public POINT ptMinPosition;
+        public POINT ptMaxPosition;
+        public RECT rcNormalPosition;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+    public void Start(IntPtr hwnd, int width, int height, int fps, string format = "bmp")
     {
         _width = width;
         _height = height;
         _fps = fps;
+        _outputRaw = format == "raw";
         _frameIntervalTicks = (long)(10_000_000.0 / fps);
         _lastFrameTicks = 0;
         _lastFrameActivityTicks = DateTime.UtcNow.Ticks;
@@ -59,17 +83,14 @@ public sealed class WgcCaptureSession : IDisposable
 
         Console.Error.WriteLine($"[wgc] target fps={fps} size_hint={width}x{height}");
 
-        // 初始化 COM Runtime（多线程）
         int initHr = WinRt.Initialize();
-        if (initHr < 0 && initHr != unchecked((int)0x80010106)) // RPC_E_CHANGED_MODE 视为已初始化
+        if (initHr < 0 && initHr != unchecked((int)0x80010106))
         {
             throw new InvalidOperationException($"RoInitialize 失败 hr=0x{initHr:X8}");
         }
 
         try
         {
-            // 1) D3D11 硬件设备（需 BGRA 支持以兼容 WGC）
-            // Vortice 3.8.3 的 D3D11CreateDevice 简化重载（6 参数）
             ID3D11Device? dev = null;
             ID3D11DeviceContext? ctx = null;
             D3D11.D3D11CreateDevice(
@@ -82,10 +103,9 @@ public sealed class WgcCaptureSession : IDisposable
             _device = dev;
             if (_device is null)
             {
-                throw new InvalidOperationException("D3D11CreateDevice 返回 null，无法创建 D3D11 设备");
+                throw new InvalidOperationException("D3D11CreateDevice 返回 null");
             }
 
-            // 2) 包装为 IDirect3DDevice (WinRT)
             var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
             int hr = NativeMethods.CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out IntPtr pDev);
             if (hr < 0 || pDev == IntPtr.Zero)
@@ -95,14 +115,48 @@ public sealed class WgcCaptureSession : IDisposable
             _winrtDevicePtr = pDev;
             Console.Error.WriteLine("[wgc] 已创建 D3D11 + IDirect3DDevice");
 
-            // 3) 通过 IGraphicsCaptureItemInterop::CreateForWindow 创建捕获项
+            // Create capture item
             _itemPtr = WinRt.CreateCaptureItemFromWindow(hwnd);
-            var itemObj = (IGraphicsCaptureItem)Marshal.GetObjectForIUnknown(_itemPtr);
-            itemObj.get_Size(out uint itemW, out uint itemH);
-            Console.Error.WriteLine($"[wgc] 已创建 GraphicsCaptureItem size={itemW}x{itemH}");
+            Console.Error.WriteLine("[wgc] 已创建 GraphicsCaptureItem");
 
-            // 4) 创建帧池（IDirect3D11CaptureFramePoolStatics::Create）
-            // 帧池使用源窗口的尺寸，与 WGC 约定一致
+            // Use GetWindowPlacement to get REAL dimensions even when minimized.
+            // GetWindowRect returns the small taskbar-thumbnail size for
+            // minimized windows, which makes the WGC frame pool too small.
+            uint itemW = 0, itemH = 0;
+            bool isMinimized = IsIconic(hwnd);
+            bool gotPlacement = false;
+
+            if (isMinimized)
+            {
+                var placement = new WINDOWPLACEMENT();
+                placement.length = (uint)Marshal.SizeOf<WINDOWPLACEMENT>();
+                if (GetWindowPlacement(hwnd, ref placement))
+                {
+                    var nr = placement.rcNormalPosition;
+                    int nw = nr.Right - nr.Left;
+                    int nh = nr.Bottom - nr.Top;
+                    if (nw > 0 && nh > 0)
+                    {
+                        itemW = (uint)nw;
+                        itemH = (uint)nh;
+                        gotPlacement = true;
+                        Console.Error.WriteLine($"[wgc] 窗口最小化，使用 rcNormalPosition: {itemW}x{itemH}");
+                    }
+                }
+            }
+
+            if (!gotPlacement && GetWindowRect(hwnd, out RECT wr))
+            {
+                itemW = (uint)Math.Max(1, wr.Right - wr.Left);
+                itemH = (uint)Math.Max(1, wr.Bottom - wr.Top);
+            }
+            else if (!gotPlacement)
+            {
+                itemW = (uint)Math.Max(1, width);
+                itemH = (uint)Math.Max(1, height);
+            }
+            Console.Error.WriteLine($"[wgc] 帧池尺寸: {itemW}x{itemH}{(isMinimized ? " (最小化)" : "")}");
+
             _framePoolPtr = WinRt.CreateFramePool(
                 _winrtDevicePtr,
                 PixelFormatB8G8R8A8,
@@ -110,7 +164,6 @@ public sealed class WgcCaptureSession : IDisposable
                 width: itemW,
                 height: itemH);
 
-            // 5) 通过 IDirect3D11CaptureFramePool::CreateCaptureSession 创建捕获会话
             var pool = (IDirect3D11CaptureFramePool)Marshal.GetObjectForIUnknown(_framePoolPtr);
             pool.CreateCaptureSession(_itemPtr, out _sessionPtr);
             if (_sessionPtr == IntPtr.Zero)
@@ -122,7 +175,6 @@ public sealed class WgcCaptureSession : IDisposable
             session.StartCapture();
             Console.Error.WriteLine("[wgc] 已启动 WGC 捕获会话");
 
-            // 6) 轮询主循环：每 1ms 调 TryGetNextFrame，节流到目标 FPS
             while (!_stopped)
             {
                 IntPtr framePtr = IntPtr.Zero;
@@ -147,18 +199,14 @@ public sealed class WgcCaptureSession : IDisposable
                 {
                     if (framePtr != IntPtr.Zero)
                     {
-                        try
-                        {
-                            Marshal.Release(framePtr);
-                        }
-                        catch { }
+                        try { Marshal.Release(framePtr); } catch { }
                     }
                 }
 
                 long now = DateTime.UtcNow.Ticks;
                 if (_frameCount > 0 && now - _lastFrameActivityTicks > StallTimeoutTicksLong)
                 {
-                    Console.Error.WriteLine($"[wgc] {StallTimeoutTicksLong / 10_000_000L}s 无新帧，判定窗口/会话失效，退出");
+                    Console.Error.WriteLine($"[wgc] {StallTimeoutTicksLong / 10_000_000L}s 无新帧，退出");
                     break;
                 }
             }
@@ -237,22 +285,72 @@ public sealed class WgcCaptureSession : IDisposable
 
                 try
                 {
-                    // Format32bppArgb 在 little-endian 上对应内存中的 BGRA，与 source 匹配
-                    using var bitmap = new Bitmap(_stagingWidth, _stagingHeight, (int)mapped.RowPitch, PixelFormat.Format32bppArgb, mapped.DataPointer);
-                    byte[] bmpBytes;
-                    using (var ms = new MemoryStream())
+                    if (_outputRaw)
                     {
-                        bitmap.Save(ms, ImageFormat.Bmp);
-                        bmpBytes = ms.ToArray();
-                    }
+                        // Raw BGRA mode: write frame header + raw pixels (no BMP encoding)
+                        // Header: [4B frameLen][4B width][4B height][4B rowPitch][BGRA data]
+                        int dataLen = _stagingWidth * _stagingHeight * 4; // BGRA = 4 bytes/px
+                        int headerLen = 4 + 4 + 4 + 4; // frameLen + width + height + rowPitch
+                        int totalLen = headerLen + dataLen;
 
-                    lock (_writeLock)
+                        byte[] frameHeader = new byte[headerLen];
+                        BitConverter.GetBytes(totalLen).CopyTo(frameHeader, 0);
+                        BitConverter.GetBytes(_stagingWidth).CopyTo(frameHeader, 4);
+                        BitConverter.GetBytes(_stagingHeight).CopyTo(frameHeader, 8);
+                        BitConverter.GetBytes((int)mapped.RowPitch).CopyTo(frameHeader, 12);
+
+                        lock (_writeLock)
+                        {
+                            if (_stdout is null) return;
+                            _stdout.Write(frameHeader, 0, headerLen);
+
+                            // Write row-by-row respecting pitch
+                            if (mapped.RowPitch == _stagingWidth * 4)
+                            {
+                                // No padding — direct write
+                                unsafe
+                                {
+                                    using var unmanagedStream = new UnmanagedMemoryStream(
+                                        (byte*)mapped.DataPointer.ToPointer(), dataLen);
+                                    unmanagedStream.CopyTo(_stdout);
+                                }
+                            }
+                            else
+                            {
+                                // RowPitch > width*4 — write each row separately
+                                for (int y = 0; y < _stagingHeight; y++)
+                                {
+                                    unsafe
+                                    {
+                                        using var rowStream = new UnmanagedMemoryStream(
+                                            (byte*)mapped.DataPointer.ToPointer() + y * (int)mapped.RowPitch,
+                                            _stagingWidth * 4);
+                                        rowStream.CopyTo(_stdout);
+                                    }
+                                }
+                            }
+                            _stdout.Flush();
+                        }
+                    }
+                    else
                     {
-                        if (_stdout is null) return;
-                        byte[] lenBytes = BitConverter.GetBytes(bmpBytes.Length);
-                        _stdout.Write(lenBytes, 0, 4);
-                        _stdout.Write(bmpBytes, 0, bmpBytes.Length);
-                        _stdout.Flush();
+                        // Format32bppArgb 在 little-endian 上对应内存中的 BGRA，与 source 匹配
+                        using var bitmap = new Bitmap(_stagingWidth, _stagingHeight, (int)mapped.RowPitch, PixelFormat.Format32bppArgb, mapped.DataPointer);
+                        byte[] bmpBytes;
+                        using (var ms = new MemoryStream())
+                        {
+                            bitmap.Save(ms, ImageFormat.Bmp);
+                            bmpBytes = ms.ToArray();
+                        }
+
+                        lock (_writeLock)
+                        {
+                            if (_stdout is null) return;
+                            byte[] lenBytes = BitConverter.GetBytes(bmpBytes.Length);
+                            _stdout.Write(lenBytes, 0, 4);
+                            _stdout.Write(bmpBytes, 0, bmpBytes.Length);
+                            _stdout.Flush();
+                        }
                     }
                     Interlocked.Increment(ref _frameCount);
                 }

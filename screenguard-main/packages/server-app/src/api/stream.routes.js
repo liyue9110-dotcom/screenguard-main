@@ -79,6 +79,82 @@ module.exports = function createStreamRoutes(mediaRelay, streamController) {
   );
 
   router.post(
+    "/streaming-config",
+    asyncHandler(async (req, res) => {
+      if (!req.admin) return res.status(403).json({ message: "Admin authorization required" });
+      const cfg = streamController.setStreamingConfig({
+        encoder: req.body?.encoder,
+        hwaccel: req.body?.hwaccel,
+        enableRecording: req.body?.enableRecording,
+        outputs: req.body?.outputs,
+        overlay: req.body?.overlay,
+        recordingSegmentTime: req.body?.recordingSegmentTime
+      });
+      res.json(cfg);
+    })
+  );
+
+  router.post(
+    "/overlay",
+    asyncHandler(async (req, res) => {
+      if (!req.admin) return res.status(403).json({ message: "Admin authorization required" });
+      const overlay = streamController.setOverlayConfig({
+        enabled: req.body?.enabled,
+        timestamp: req.body?.timestamp,
+        title: req.body?.title,
+        watermarkImage: req.body?.watermarkImage
+      });
+      res.json(overlay);
+    })
+  );
+
+  router.post(
+    "/outputs",
+    asyncHandler(async (req, res) => {
+      if (!req.admin) return res.status(403).json({ message: "Admin authorization required" });
+      const output = req.body;
+      const outputs = streamController.addOutput(output);
+      res.json(outputs);
+    })
+  );
+
+  router.delete(
+    "/outputs/:index",
+    asyncHandler(async (req, res) => {
+      if (!req.admin) return res.status(403).json({ message: "Admin authorization required" });
+      const index = parseInt(req.params.index, 10);
+      const outputs = streamController.removeOutput(index);
+      res.json(outputs);
+    })
+  );
+
+  router.get(
+    "/recording/status",
+    asyncHandler(async (_req, res) => {
+      const pusher = streamController.pusher;
+      if (pusher && pusher.recordingService) {
+        res.json(pusher.recordingService.getStatus());
+      } else {
+        res.json({ isRecording: false, sessions: [], baseDir: './recordings', diskUsageBytes: 0 });
+      }
+    })
+  );
+
+  router.post(
+    "/recording/cleanup",
+    asyncHandler(async (req, res) => {
+      if (!req.admin) return res.status(403).json({ message: "Admin authorization required" });
+      const pusher = streamController.pusher;
+      if (!pusher || !pusher.recordingService) {
+        return res.status(500).json({ message: "Recording service not available" });
+      }
+      const maxAgeDays = Number(req.body?.maxAgeDays) || 30;
+      const cleaned = pusher.recordingService.cleanupOldRecordings(maxAgeDays);
+      res.json({ cleaned, maxAgeDays });
+    })
+  );
+
+  router.post(
     "/start",
     asyncHandler(async (req, res) => {
       if (!req.admin) return res.status(403).json({ message: "Admin authorization required" });
@@ -87,6 +163,7 @@ module.exports = function createStreamRoutes(mediaRelay, streamController) {
         sourceId: req.body?.sourceId,
         sourceName: req.body?.sourceName,
         sourceTitleCandidates: req.body?.sourceTitleCandidates,
+        captureBackend: req.body?.captureBackend,
         region: req.body?.region,
         resolution: req.body?.resolution,
         fps: req.body?.fps,

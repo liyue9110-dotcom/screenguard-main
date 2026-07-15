@@ -3,7 +3,8 @@ const { StreamPusher } = require('./stream-pusher');
 
 const ALLOWED_RESOLUTION = new Set(['1280x720', '1920x1080']);
 const ALLOWED_FPS = new Set([10, 15, 25]);
-const ALLOWED_BITRATE = new Set([1000, 1500, 2000, 3000]);
+const ALLOWED_BITRATE = new Set([1000, 1500, 2000, 3000, 4000, 5000, 6000]);
+const ALLOWED_ENCODERS = new Set(['auto', 'h264_nvenc', 'h264_amf', 'h264_qsv', 'libx264']);
 // Max time we'll block start() waiting for NMS to release a leftover
 // publisher session. 5s matches the user-facing "请等待 5 秒后再次点击
 // 开始推流" hint surfaced on the previous "Conversion failed!" path.
@@ -27,6 +28,19 @@ class StreamController {
         resolution: config.get('capture.defaultResolution'),
         fps: Number(config.get('capture.defaultFps')),
         bitrate: Number(config.get('capture.defaultBitrate'))
+      },
+      streaming: {
+        encoder: config.has('streaming.encoder') ? config.get('streaming.encoder') : 'auto',
+        hwaccel: config.has('streaming.hwaccel') ? config.get('streaming.hwaccel') : true,
+        enableRecording: config.has('streaming.enableRecording') ? config.get('streaming.enableRecording') : false,
+        recordingDir: config.has('streaming.recordingDir') ? config.get('streaming.recordingDir') : './recordings',
+        recordingSegmentTime: config.has('streaming.recordingSegmentTime') ? config.get('streaming.recordingSegmentTime') : 600,
+        outputs: config.has('streaming.outputs') ? config.get('streaming.outputs') : [{ type: 'local', enabled: true, channel: 'live/main' }],
+        overlay: config.has('streaming.overlay') ? config.get('streaming.overlay') : { enabled: false },
+        gpuType: 'unknown',
+        activeEncoder: 'libx264',
+        hwaccelEnabled: false,
+        recordingEnabled: false
       },
       stats: {
         fps: 0,
@@ -71,10 +85,19 @@ class StreamController {
         : this.runtime.source.titleCandidates,
       region: payload.region || this.runtime.source.region
     };
+    this.runtime.streaming = {
+      ...this.runtime.streaming,
+      gpuType: payload.gpuType || this.runtime.streaming.gpuType,
+      activeEncoder: payload.encoder || this.runtime.streaming.activeEncoder,
+      hwaccelEnabled: !!payload.hwaccelEnabled,
+      recordingEnabled: !!payload.recordingEnabled
+    };
     this.mediaRelay.setStreamInfo({
       ...this.runtime.config,
       captureMode: this.runtime.source.mode,
-      sourceName: this.runtime.source.name
+      sourceName: this.runtime.source.name,
+      encoder: this.runtime.streaming.activeEncoder,
+      gpuType: this.runtime.streaming.gpuType
     });
     this._emit({ reason: 'config-updated' });
   }
@@ -194,6 +217,7 @@ class StreamController {
       sourceId: this.runtime.source.id,
       sourceName: this.runtime.source.name,
       sourceTitleCandidates: this.runtime.source.titleCandidates,
+      captureBackend: override.captureBackend,
       region: this.runtime.source.region,
       ...configPayload
     });
@@ -237,11 +261,54 @@ class StreamController {
     return this.getRuntime();
   }
 
+  setStreamingConfig({ encoder, hwaccel, enableRecording, outputs, overlay, recordingSegmentTime }) {
+    if (encoder !== undefined && !ALLOWED_ENCODERS.has(String(encoder))) {
+      throw new Error('INVALID_ENCODER');
+    }
+    this.runtime.streaming = {
+      ...this.runtime.streaming,
+      encoder: encoder !== undefined ? String(encoder) : this.runtime.streaming.encoder,
+      hwaccel: hwaccel !== undefined ? !!hwaccel : this.runtime.streaming.hwaccel,
+      enableRecording: enableRecording !== undefined ? !!enableRecording : this.runtime.streaming.enableRecording,
+      recordingSegmentTime: recordingSegmentTime !== undefined ? Number(recordingSegmentTime) : this.runtime.streaming.recordingSegmentTime,
+      outputs: Array.isArray(outputs) ? outputs : this.runtime.streaming.outputs,
+      overlay: overlay !== undefined ? overlay : this.runtime.streaming.overlay
+    };
+    this._emit({ reason: 'streaming-config-updated' });
+    return this.runtime.streaming;
+  }
+
+  setOverlayConfig(overlay) {
+    this.runtime.streaming.overlay = {
+      ...this.runtime.streaming.overlay,
+      ...overlay
+    };
+    this._emit({ reason: 'overlay-updated' });
+    return this.runtime.streaming.overlay;
+  }
+
+  addOutput(output) {
+    if (!output || !output.type) throw new Error('INVALID_OUTPUT');
+    this.runtime.streaming.outputs = [...(this.runtime.streaming.outputs || []), output];
+    this._emit({ reason: 'output-added' });
+    return this.runtime.streaming.outputs;
+  }
+
+  removeOutput(index) {
+    const outputs = [...(this.runtime.streaming.outputs || [])];
+    if (index < 0 || index >= outputs.length) throw new Error('INVALID_OUTPUT_INDEX');
+    outputs.splice(index, 1);
+    this.runtime.streaming.outputs = outputs;
+    this._emit({ reason: 'output-removed' });
+    return this.runtime.streaming.outputs;
+  }
+
   getRuntime() {
     return {
       state: this.runtime.state,
       source: { ...this.runtime.source },
       config: { ...this.runtime.config },
+      streaming: { ...this.runtime.streaming },
       stats: { ...this.runtime.stats },
       startedAt: this.runtime.startedAt,
       retry: this.runtime.retry,
@@ -253,7 +320,8 @@ class StreamController {
     return {
       resolutions: Array.from(ALLOWED_RESOLUTION),
       fps: Array.from(ALLOWED_FPS),
-      bitrates: Array.from(ALLOWED_BITRATE)
+      bitrates: Array.from(ALLOWED_BITRATE),
+      encoders: Array.from(ALLOWED_ENCODERS)
     };
   }
 

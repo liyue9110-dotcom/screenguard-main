@@ -36,7 +36,7 @@
     "artifactName": "ScreenGuard服务端-Setup-${version}.${ext}",
     "npmRebuild": false,
     "directories": {
-      "output": "../../build/installers/server"
+      "output": "D:/ScreenGurad-installers/server"
     },
     "files": [
       "main.js",

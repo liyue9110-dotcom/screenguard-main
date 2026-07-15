@@ -451,6 +451,15 @@
           <select id="captureMode">
             <option value="screen">全屏捕获</option>
             <option value="region">框选范围捕获</option>
+            <option value="app">应用窗口捕获</option>
+          </select>
+          <label for="captureBackend">捕获后端</label>
+          <select id="captureBackend">
+            <option value="auto">自动选择</option>
+            <option value="wgc">WGC (GPU加速)</option>
+            <option value="windowtrack">窗口追踪 (OBS风格)</option>
+            <option value="printwindow">PrintWindow (兼容)</option>
+            <option value="gdigrab">GDIGrab (基础)</option>
           </select>
           <button class="secondary" id="refreshSourcesBtn">刷新采集源</button>
         </div>
@@ -999,7 +1008,8 @@
 
     async function loadSources() {
       const mode = $("captureMode").value;
-      const rows = await serverBridge.listCaptureSources(mode === "region" ? "screen" : mode);
+      const listMode = mode === "region" ? "screen" : (mode === "app" ? "window" : mode);
+      const rows = await serverBridge.listCaptureSources(listMode);
       sourceList.innerHTML = "";
 
       rows.forEach((row, index) => {
@@ -1050,10 +1060,18 @@
     function applyCaptureModeUI() {
       const mode = $("captureMode").value;
       const isRegion = mode === "region";
+      const isApp = mode === "app";
       $("regionRow").style.display = isRegion ? "flex" : "none";
-      $("refreshSourcesBtn").textContent = isRegion ? "刷新屏幕源" : "刷新采集源";
-      previewEmpty.textContent = isRegion ? "请先选择屏幕源，再设置框选范围" : "请先选择采集源";
+      $("refreshSourcesBtn").textContent = isRegion ? "刷新屏幕源" : (isApp ? "刷新应用窗口源" : "刷新采集源");
+      previewEmpty.textContent = isRegion ? "请先选择屏幕源，再设置框选范围" : (isApp ? "请选择要捕获的应用窗口" : "请先选择采集源");
       state.regionDrawMode = isRegion;
+      // Show backend selector for app mode
+      const backendRow = document.querySelector("label[for='captureBackend']")?.parentElement;
+      const backendSelect = $("captureBackend");
+      if (backendRow) backendRow.style.display = "";
+      if (backendSelect) {
+        backendSelect.value = isApp ? "windowtrack" : "auto";
+      }
       previewOverlay.classList.toggle("enabled", isRegion);
       regionBox.style.display = isRegion ? regionBox.style.display : "none";
     }
@@ -1607,8 +1625,8 @@
         if (runtimeState === "streaming" || runtimeState === "reconnecting" || runtimeState === "starting") {
           const original = state.lastCaptureMode || "screen";
           $("captureMode").value = original;
-          const label = original === "screen" ? "全屏捕获" : "框选范围捕获";
-          window.alert(`请先停止当前推流，再切换采集模式（已切回：${label}）。`);
+          const labelMap = { screen: "全屏捕获", region: "框选范围捕获", app: "应用窗口捕获" };
+          window.alert(`请先停止当前推流，再切换采集模式（已切回：${labelMap[original]||original}）。`);
           return;
         }
         state.lastCaptureMode = $("captureMode").value;
@@ -1711,6 +1729,7 @@
           sourceId: state.selectedSource.id,
           sourceName: state.selectedSource.name,
           sourceTitleCandidates: state.selectedSource.capture_titles || state.selectedSource.captureTitles || [state.selectedSource.name],
+          captureBackend: $("captureBackend").value,
           resolution: $("resolutionSelect").value,
           fps: Number($("fpsSelect").value),
           bitrate: Number($("bitrateSelect").value)

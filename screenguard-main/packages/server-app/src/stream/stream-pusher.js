@@ -5,6 +5,17 @@ const path = require('path');
 const config = require('../utils/app-config');
 const { generateHostPublishToken } = require('../utils/host-token');
 const { getModuleLogger } = require('../utils/logger');
+const {
+  detectGpuType,
+  getEncoderForCodec,
+  getHwaccelArgs,
+  buildEncoderArgs,
+  buildOutputArgs,
+  buildOverlayArgs,
+  detectFullGpuInfo
+} = require('./gpu-detector');
+const RecordingService = require('./recording-service');
+const WindowTrackCapture = require('./window-track-capture');
 
 const logger = getModuleLogger('stream-pusher');
 
@@ -49,6 +60,17 @@ function resolveCaptureScript() {
   return null;
 }
 
+const TRACK_SCRIPT_PATH = path.resolve(__dirname, '../../scripts/capture-window-track.ps1');
+
+function resolveTrackCaptureScript() {
+  if (fs.existsSync(TRACK_SCRIPT_PATH)) return TRACK_SCRIPT_PATH;
+  if (process.resourcesPath) {
+    const candidate = path.join(process.resourcesPath, 'scripts', 'capture-window-track.ps1');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 class BmpFrameUnwrapper extends Transform {
   constructor() {
     super();
@@ -72,9 +94,76 @@ class BmpFrameUnwrapper extends Transform {
   }
 }
 
+class RawFrameUnwrapper extends Transform {
+  // Reads WGC raw format: [4B totalLen][4B width][4B height][4B rowPitch][BGRA data]
+  // Outputs cleaned BGRA data with rowPitch → contiguous conversion
+  constructor() {
+    super();
+    this.buffer = Buffer.alloc(0);
+  }
+  _transform(chunk, _encoding, callback) {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    while (this.buffer.length >= 16) {
+      const totalLen = this.buffer.readInt32LE(0);
+      const fw = this.buffer.readInt32LE(4);
+      const fh = this.buffer.readInt32LE(8);
+      const rowPitch = this.buffer.readInt32LE(12);
+      if (!Number.isFinite(totalLen) || totalLen <= 16 || totalLen > 200 * 1024 * 1024 ||
+          !Number.isFinite(fw) || fw < 1 || fw > 8192 ||
+          !Number.isFinite(fh) || fh < 1 || fh > 8192) {
+        this.buffer = Buffer.alloc(0);
+        callback(new Error(`Invalid raw frame header: totalLen=${totalLen} w=${fw} h=${fh} pitch=${rowPitch}`));
+        return;
+      }
+      if (this.buffer.length < totalLen) break;
+      // Extract data: starts at offset 16, length = totalLen - 16
+      const dataLen = totalLen - 16;
+      const dataStart = 16;
+      const targetRowLen = fw * 4;
+
+      if (rowPitch === targetRowLen) {
+        // No padding, direct copy
+        const frame = this.buffer.slice(dataStart, dataStart + dataLen);
+        this.buffer = this.buffer.slice(totalLen);
+        this.push(frame);
+      } else {
+        // RowPitch > width*4: copy row-by-row
+        const output = Buffer.alloc(fh * targetRowLen);
+        for (let y = 0; y < fh; y++) {
+          const srcOffset = dataStart + y * rowPitch;
+          const dstOffset = y * targetRowLen;
+          this.buffer.copy(output, dstOffset, srcOffset, srcOffset + targetRowLen);
+        }
+        this.buffer = this.buffer.slice(totalLen);
+        this.push(output);
+      }
+    }
+    callback();
+  }
+}
+
 const BENIGN_FFMPEG_ERROR_PATTERNS = [
   /failed to update header with correct filesize/i,
   /failed to update header with correct duration/i
+];
+
+const HW_ENCODER_FAILURE_PATTERNS = [
+  /Cannot load nvenc/i,
+  /Cannot load cuvid/i,
+  /h264_nvenc.*not found/i,
+  /No capable devices found/i,
+  /Driver does not support/i,
+  /nvEncodeAPI.*failed/i,
+  /cuInit.*failed/i,
+  /CUDA_ERROR/i,
+  /AMF.*not available/i,
+  /h264_amf.*failed/i,
+  /QSV.*not supported/i,
+  /h264_qsv.*not available/i,
+  /Failed to create D3D11/i,
+  /hwaccel.*failed/i,
+  /Cannot init CUDA/i,
+  /dl_fn->cuda/i
 ];
 
 function isBenignFfmpegLine(line = '') {
@@ -87,6 +176,13 @@ function normalizeWindowTitle(title = '') {
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+function safePowerShellTitle(title = '') {
+  // Truncate to 120 chars and escape single quotes for PS -Command
+  return normalizeWindowTitle(title)
+    .slice(0, 120)
+    .replace(/'/g, "''");
 }
 
 function buildWindowTitleCandidates(sourceName = '', sourceTitleCandidates = []) {
@@ -450,6 +546,14 @@ class StreamPusher {
     this.stopping = false;
     this.retryTimer = null;
     this.autoDowngraded = false;
+    this.gpuInfo = detectFullGpuInfo();
+    this.hwEncoderFailed = false;
+    this.recordingService = new RecordingService(
+      config.has('streaming.recordingDir') ? config.get('streaming.recordingDir') : './recordings'
+    );
+    this.trackCapture = null;
+    this.trackRectChanged = false;
+    this.lastTrackRect = null;
     // -------------------------------------------------------------------------
     // Transient-error auto-reconnect (Plan A)
     // -------------------------------------------------------------------------
@@ -509,107 +613,224 @@ class StreamPusher {
         : `${windowRegion.method || 'window'}-title`
       : 'title';
 
-    const args = [];
+    // --- Hardware encoding selection (P1) ---
+    const requestedEncoder = config.has('streaming.encoder')
+      ? config.get('streaming.encoder') : 'auto';
+    const useHwaccel = config.has('streaming.hwaccel')
+      ? config.get('streaming.hwaccel') : true;
+    const gpuType = this.hwEncoderFailed ? 'none' : this.gpuInfo.type;
+    const encoder = requestedEncoder === 'auto'
+      ? getEncoderForCodec(gpuType)
+      : (requestedEncoder === 'h264_nvenc' || requestedEncoder === 'h264_amf' ||
+         requestedEncoder === 'h264_qsv' ? requestedEncoder : getEncoderForCodec(gpuType));
+
+    // --- Build input args (capture source) ---
+    const inputArgs = [];
     let useWgc = false;
     let usePrintWindow = false;
     let captureArgs = null;
     let captureCmd = null;
     let captureTitleForLog = null;
     let captureBackend = 'gdigrab';
-
     if (isWindows) {
       const wantsWindowCapture = (captureMode === 'app' || captureMode === 'window');
-      // Resolve the requested backend from the CURRENT payload (not from
-      // this.lastPayload — that field is only written after this method
-      // returns, so reading it here would always see the previous attempt's
-      // value and silently re-select WGC on the very first retry that asks
-      // for printwindow). Fall back to this.lastPayload for legacy callers
-      // that mutate the field directly.
       const requestedBackendRaw = String(
         requestedCaptureBackend ||
         this.lastPayload?.captureBackend ||
         ''
       ).toLowerCase();
-      const skipWgc = requestedBackendRaw === 'gdigrab' || requestedBackendRaw === 'printwindow';
-      const skipPrintWindow = requestedBackendRaw === 'wgc' || requestedBackendRaw === 'gdigrab';
+      const skipWgc = requestedBackendRaw === 'gdigrab' || requestedBackendRaw === 'printwindow' || requestedBackendRaw === 'windowtrack';
+      const skipPrintWindow = requestedBackendRaw === 'wgc' || requestedBackendRaw === 'gdigrab' || requestedBackendRaw === 'windowtrack';
+      const skipWindowTrack = requestedBackendRaw === 'wgc' || requestedBackendRaw === 'gdigrab' || requestedBackendRaw === 'printwindow';
       const wgcExePath = wantsWindowCapture && !skipWgc ? resolveWgcCaptureExe() : null;
       const printWindowScript = wantsWindowCapture && !wgcExePath && !skipPrintWindow ? resolveCaptureScript() : null;
       const printWindowAvailable = !!printWindowScript;
+      const trackScriptAvailable = wantsWindowCapture && !wgcExePath && !skipWindowTrack
+        ? !!resolveTrackCaptureScript() : false;
       const targetTitle = windowRegion?.title || normalizedTitle;
 
       if (wgcExePath) {
-        // 优先使用 WGC（Windows.Graphics.Capture），支持最小化/遮挡/隐藏窗口
         useWgc = true;
         captureBackend = 'wgc';
         captureCmd = wgcExePath;
+        const useRawFormat = useHwaccel && !this.hwEncoderFailed && gpuType !== 'none';
         captureArgs = [
           '--wait-title', targetTitle,
           '--wait-timeout', '10000',
           '--fps', String(useFps),
           '--width', String(w),
-          '--height', String(h)
+          '--height', String(h),
+          '--format', useRawFormat ? 'raw' : 'bmp'
         ];
         captureTitleForLog = targetTitle;
-        args.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
+        if (useRawFormat) {
+          inputArgs.push('-f', 'rawvideo', '-pixel_format', 'bgra',
+            '-video_size', `${w}x${h}`, '-framerate', String(useFps), '-i', 'pipe:0');
+        } else {
+          inputArgs.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
+        }
+      } else if (trackScriptAvailable) {
+        // OBS-style window tracking capture (P6)
+        // Uses the proven capture-window.ps1 PowerScript which already handles:
+        // - minimized windows (WINDOWPLACEMENT)
+        // - moving windows (polling title every frame)
+        // - occluded windows (PrintWindow PW_RENDERFULLCONTENT)
+        useWgc = false;
+        usePrintWindow = true;
+        captureBackend = 'printwindow';
+        captureCmd = 'powershell.exe';
+        const trackScript = resolveCaptureScript();
+        captureArgs = [
+          '-NoProfile',
+          '-ExecutionPolicy', 'Bypass',
+          '-Command', `& '${trackScript.replace(/'/g, "''")}' -Title '${safePowerShellTitle(targetTitle)}' -Fps ${useFps} -Width ${w} -Height ${h}`
+        ];
+        captureTitleForLog = targetTitle;
+        inputArgs.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
       } else if (printWindowAvailable) {
-        // 回退到 PowerShell + PrintWindow（不支持最小化浏览器/GPU 应用）
         usePrintWindow = true;
         captureBackend = 'printwindow';
         captureCmd = 'powershell.exe';
         captureArgs = [
           '-NoProfile',
           '-ExecutionPolicy', 'Bypass',
-          '-Command', `& '${printWindowScript.replace(/'/g, "''")}' -Title '${targetTitle.replace(/'/g, "''")}' -Fps ${useFps} -Width ${w} -Height ${h}`
+          '-Command', `& '${printWindowScript.replace(/'/g, "''")}' -Title '${safePowerShellTitle(targetTitle)}' -Fps ${useFps} -Width ${w} -Height ${h}`
         ];
         captureTitleForLog = targetTitle;
-        args.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
+        inputArgs.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
       } else {
-        args.push('-f', 'gdigrab', '-draw_mouse', '1', '-framerate', String(useFps));
+        inputArgs.push('-f', 'gdigrab', '-draw_mouse', '1', '-framerate', String(useFps));
         if (wantsWindowCapture) {
           if (useWindowRegionFallback) {
-            args.push(
-              '-offset_x', String(windowRegion.x),
-              '-offset_y', String(windowRegion.y),
-              '-video_size', `${windowRegion.width}x${windowRegion.height}`,
+            // Clamp window region to valid desktop bounds. Window borders
+            // (shadow/frame) can make the rect slightly larger than the
+            // actual desktop (e.g. 1928x1058 on a 1920x1080 screen).
+            // gdigrab rejects any area exceeding the desktop bounds.
+            const rawX = Math.floor(windowRegion.x || 0);
+            const rawY = Math.floor(windowRegion.y || 0);
+            const rawW = Math.floor(windowRegion.width || 1920);
+            const rawH = Math.floor(windowRegion.height || 1080);
+            const cx = Math.max(0, rawX);
+            const cy = Math.max(0, rawY);
+            // Cap right/bottom edges. Window shadow/frame can make the rect
+            // slightly larger than the desktop (1928 vs 1920). gdigrab rejects
+            // any area exceeding desktop bounds, so trim to common resolutions.
+            const safeW = rawW > 2000 ? 1920 : Math.min(rawW, 1920);
+            const safeH = rawH > 1200 ? 1080 : Math.min(rawH, 1080);
+            inputArgs.push(
+              '-offset_x', String(cx),
+              '-offset_y', String(cy),
+              '-video_size', `${safeW}x${safeH}`,
               '-i', 'desktop'
             );
           } else if (windowRegion?.title) {
-            args.push('-i', `title=${windowRegion.title}`);
+            inputArgs.push('-i', `title=${windowRegion.title}`);
           } else {
-            args.push('-i', `title=${normalizedTitle}`);
+            inputArgs.push('-i', `title=${normalizedTitle}`);
           }
         } else {
           if (captureMode === 'region') {
-            args.push(
-              '-offset_x', String(normalizedRegion.x),
-              '-offset_y', String(normalizedRegion.y),
+            const cx = Math.max(0, Math.floor(normalizedRegion.x || 0));
+            const cy = Math.max(0, Math.floor(normalizedRegion.y || 0));
+            inputArgs.push(
+              '-offset_x', String(cx),
+              '-offset_y', String(cy),
               '-video_size', `${normalizedRegion.width}x${normalizedRegion.height}`
             );
           }
-          args.push('-i', 'desktop');
+          inputArgs.push('-i', 'desktop');
         }
       }
     } else {
-      // macOS/Linux开发环境下使用测试信号源，避免平台采集设备差异导致流程无法联调
-      args.push('-re', '-f', 'lavfi', '-i', `testsrc2=size=${w}x${h}:rate=${useFps}`);
+      inputArgs.push('-re', '-f', 'lavfi', '-i', `testsrc2=size=${w}x${h}:rate=${useFps}`);
     }
 
-    args.push(
-      '-c:v', 'libx264',
-      '-preset', 'faster',
-      '-tune', 'zerolatency',
-      '-b:v', `${useBitrate}k`,
-      '-maxrate', `${Math.floor(useBitrate * 1.1)}k`,
-      '-bufsize', `${useBitrate * 2}k`,
-      '-r', String(useFps),
-      '-g', String(useFps * 2),
-      '-sc_threshold', '0',
-      '-force_key_frames', 'expr:gte(t,n_forced*1)',
-      '-pix_fmt', 'yuv420p',
-      '-s', `${w}x${h}`,
-      '-f', 'flv',
-      `rtmp://127.0.0.1:${config.get('server.rtmpPort')}/live/main?token=${encodeURIComponent(token)}`
-    );
+    // --- Build args array ---
+    const args = [];
+
+    // --- HW acceleration (P2) ---
+    // HW acceleration is only useful for hardware-decoding compressed video
+    // sources (e.g. H.264/HEVC files). For raw (software-decoded) sources
+    // like gdigrab, rawvideo, or image2pipe, hwaccel causes "device creation
+    // failed" because the raw decoder can't run on GPU. The hardware encoder
+    // (h264_nvenc/qsv/amf) works independently and doesn't need hwaccel.
+    // We always skip hwaccel for software-captured inputs.
+    args.push(...inputArgs);
+
+    // --- Overlay / watermark (P5) ---
+    const streamingConfig = config.has('streaming') ? config.get('streaming') : {};
+    const overlayConfig = streamingConfig.overlay || { enabled: false };
+    if (overlayConfig.enabled && (overlayConfig.timestamp || overlayConfig.title || overlayConfig.watermarkImage)) {
+      if (overlayConfig.timestamp && !overlayConfig.watermarkImage) {
+        args.push('-vf',
+          `drawtext=text='${overlayConfig.timestamp}':x=20:y=20:fontsize=18:` +
+          `fontcolor=white@0.8:box=1:boxcolor=black@0.4:boxborderw=6`
+        );
+      }
+      if (overlayConfig.title && !overlayConfig.watermarkImage) {
+        const titleVf = `drawtext=text='${overlayConfig.title}':x=(w-text_w)/2:y=h-th-20:` +
+          `fontsize=22:fontcolor=white@0.7:box=1:boxcolor=black@0.3:boxborderw=6`;
+        const vfIdx = args.indexOf('-vf');
+        if (vfIdx >= 0) {
+          args[vfIdx + 1] = args[vfIdx + 1] + ',' + titleVf.split('=').slice(1).join('=');
+        } else {
+          args.push('-vf', titleVf);
+        }
+      }
+    }
+
+    // --- Encoder args (P1) ---
+    const encoderArgs = buildEncoderArgs(encoder, useFps, useBitrate, w, h);
+    args.push(...encoderArgs);
+
+    // --- Output targets (P3 + P4) ---
+    const outputs = (streamingConfig.outputs || []).filter(o => o.enabled !== false);
+    const recordingEnabled = streamingConfig.enableRecording;
+
+    if (outputs.length === 0 && !recordingEnabled) {
+      // Default: local NMS output
+      args.push('-f', 'flv',
+        `rtmp://127.0.0.1:${config.get('server.rtmpPort')}/live/main?token=${encodeURIComponent(token)}`);
+    } else {
+      // Multiple outputs via tee or separate -map
+      const outputCount = outputs.length + (recordingEnabled ? 1 : 0);
+      if (outputCount === 1) {
+        if (recordingEnabled) {
+          const recArgs = this.recordingService.getRecordingArgs({
+            format: 'mp4',
+            segmentTime: streamingConfig.recordingSegmentTime || 600
+          });
+          args.push(...recArgs);
+        } else {
+          const first = outputs[0];
+          if (first.type === 'local') {
+            args.push('-f', 'flv',
+              `rtmp://127.0.0.1:${config.get('server.rtmpPort')}/live/main?token=${encodeURIComponent(token)}`);
+          } else if (first.type === 'rtmp') {
+            args.push('-f', 'flv', first.url);
+          } else if (first.type === 'srt') {
+            args.push('-f', 'mpegts', first.url);
+          }
+        }
+      } else {
+        // Multiple outputs: use tee muxer
+        const teeParts = [];
+        for (const output of outputs) {
+          if (output.type === 'local') {
+            teeParts.push(`[f=flv]rtmp://127.0.0.1:${config.get('server.rtmpPort')}/live/main?token=${encodeURIComponent(token)}`);
+          } else if (output.type === 'rtmp') {
+            teeParts.push(`[f=flv]${output.url}`);
+          } else if (output.type === 'srt') {
+            teeParts.push(`[f=mpegts]${output.url}`);
+          }
+        }
+        if (recordingEnabled) {
+          const recPath = this.recordingService.generateFileName();
+          teeParts.push(`[f=segment:segment_time=${streamingConfig.recordingSegmentTime || 600}:segment_format=mp4:reset_timestamps=1]${recPath.replace(/\.\w+$/, '_%03d.mp4')}`);
+        }
+        args.push('-f', 'tee', teeParts.join('|'));
+      }
+    }
 
     const inputLabel = captureMode === 'region'
       ? `region(${normalizedRegion.x},${normalizedRegion.y},${normalizedRegion.width},${normalizedRegion.height})`
@@ -636,7 +857,11 @@ class StreamPusher {
       captureCmd,
       captureArgs,
       captureTitleForLog,
-      captureBackend
+      captureBackend,
+      encoder,
+      gpuType,
+      hwaccelEnabled: useHwaccel && !this.hwEncoderFailed && gpuType !== 'none',
+      recordingEnabled: !!streamingConfig.enableRecording
     };
   }
 
@@ -709,7 +934,11 @@ class StreamPusher {
       captureCmd,
       captureArgs,
       captureTitleForLog,
-      captureBackend
+      captureBackend,
+      encoder,
+      gpuType,
+      hwaccelEnabled,
+      recordingEnabled
     } = this._buildArgs(candidatePayload);
     this.lastPayload = {
       ...payload,
@@ -741,10 +970,14 @@ class StreamPusher {
       fps: useFps,
       bitrate: useBitrate,
       ffmpegArgs: safeArgs,
-      captureBackend
+      captureBackend,
+      encoder,
+      gpuType,
+      hwaccelEnabled,
+      recordingEnabled
     });
 
-    const useAuxCapture = (useWgc || usePrintWindow) && captureCmd && captureArgs;
+    const useAuxCapture = (useWgc || usePrintWindow || captureBackend === 'windowtrack') && captureCmd && captureArgs;
     if (useAuxCapture) {
       // Explicit log so the operator can trace the exact backend selection
       // in %APPDATA%\ScreenGuardServer\logs\server\combined-*.log. This
@@ -766,12 +999,37 @@ class StreamPusher {
         const line = buf.toString().trim();
         if (!line) return;
         logger.streamEvent('capture-stderr', { line: line.slice(0, 400), backend: captureBackend });
-        // Also stash into stderrTail so the UI can show the capture-side error
-        // when the ffmpeg child exits with code 1 immediately (e.g. capture
-        // produced no frames because the WGC session never started).
+        // Track stderr tail
         this.stderrTail.push(`[${captureBackend}] ${line.slice(0, 320)}`);
         if (this.stderrTail.length > 40) this.stderrTail.shift();
         this.lastErrorLine = `[${captureBackend}] ${line.slice(0, 400)}`;
+
+        // --- WindowTrack: detect position changes for auto-adjust (P6) ---
+        if (captureBackend === 'windowtrack') {
+          const rectMatch = /\[track\]\s*rect_change\s+x=(-?\d+)\s+y=(-?\d+)\s+w=(\d+)\s+h=(\d+)/i.exec(line);
+          if (rectMatch) {
+            const newRect = {
+              x: parseInt(rectMatch[1], 10),
+              y: parseInt(rectMatch[2], 10),
+              width: parseInt(rectMatch[3], 10),
+              height: parseInt(rectMatch[4], 10)
+            };
+            const hasChanged = !this.lastTrackRect ||
+              this.lastTrackRect.x !== newRect.x ||
+              this.lastTrackRect.y !== newRect.y ||
+              this.lastTrackRect.width !== newRect.width ||
+              this.lastTrackRect.height !== newRect.height;
+
+            if (hasChanged) {
+              this.lastTrackRect = newRect;
+              this.trackRectChanged = true;
+              logger.info('WindowTrack detected position change, will restart FFmpeg', {
+                oldRect: this.lastTrackRect,
+                newRect
+              });
+            }
+          }
+        }
       });
       this.captureChild.on('error', (error) => {
         logger.error(`${captureBackend} capture process failed to start`, { error: error.message, cmd: captureCmd });
@@ -790,17 +1048,83 @@ class StreamPusher {
             targetTitle: captureTitleForLog,
             lastStderr: this.stderrTail.slice(-3)
           });
+
+          // If user clicked stop, don't auto-restart.
+          if (this.stopping) {
+            this.captureChild = null;
+            return;
+          }
+
+          // Windows access violation: 3221225477 = 0xC0000005 = STATUS_ACCESS_VIOLATION
+          const isWgcCrash = captureBackend === 'wgc' &&
+            code === 3221225477 &&
+            !this.autoDowngradedWgc;
+
+          if (isWgcCrash) {
+            this.autoDowngradedWgc = true;
+            if (this.child && !this.child.killed) {
+              try { this.child.kill('SIGTERM'); } catch (_) {}
+            }
+            const nextBackend = resolveCaptureScript() ? 'printwindow' : 'gdigrab';
+            logger.warn('WGC crashed with access violation, auto-downgrading', { from: 'wgc', to: nextBackend, exitCode: code });
+            this._emitState('reconnecting', {
+              retry: 0,
+              message: `WGC 对此窗口不兼容，已降级为 ${nextBackend}`
+            });
+            this.retryTimer = setTimeout(() => this.start({
+              ...(this.lastPayload || {}),
+              captureBackend: nextBackend,
+              sourceCaptureStrategy: 'region'
+            }, { isRetry: true }), 500);
+            return;
+          }
+
+          // Any other capture child crash: kill ffmpeg and downgrade to next backend
+          const isAuxCrash = !isWgcCrash &&
+            ['wgc', 'printwindow', 'windowtrack'].includes(captureBackend) &&
+            !this.autoDowngradedPrintWindow;
+
+          if (isAuxCrash) {
+            this.autoDowngradedPrintWindow = true;
+            if (this.child && !this.child.killed) {
+              try { this.child.kill('SIGTERM'); } catch (_) {}
+            }
+            const nextBackend = 'gdigrab';
+            logger.warn(`${captureBackend} capture child crashed, auto-downgrading to gdigrab`, { from: captureBackend, to: nextBackend, exitCode: code });
+            this._emitState('reconnecting', {
+              retry: 0,
+              message: `${captureBackend} 捕获失败，已降级为 gdigrab 桌面捕获`
+            });
+            this.retryTimer = setTimeout(() => this.start({
+              ...(this.lastPayload || {}),
+              captureBackend: nextBackend,
+              sourceCaptureStrategy: 'region'
+            }, { isRetry: true }), 500);
+            return;
+          }
         } else {
           logger.streamEvent('capture-exit', { code, signal, backend: captureBackend });
         }
         this.captureChild = null;
       });
       this.child = spawn(ffmpegBin, args, { stdio: ['pipe', 'ignore', 'pipe'] });
-      const unwrapper = new BmpFrameUnwrapper();
+      const isRawCapture = (useWgc || captureBackend === 'windowtrack') && captureArgs &&
+        captureArgs.includes('--format') && captureArgs[captureArgs.indexOf('--format') + 1] === 'raw';
+      // windowtrack backend always outputs raw BGRA when using the new script
+      const isTrackRaw = captureBackend === 'windowtrack' && useWgc === false;
+      const isRaw = isRawCapture || isTrackRaw;
+      const unwrapper = isRaw ? new RawFrameUnwrapper() : new BmpFrameUnwrapper();
       unwrapper.on('error', (err) => {
-        logger.warn('BMP frame unwrapper error', { error: err.message });
+        logger.warn('Frame unwrapper error', { error: err.message, format: isRaw ? 'raw' : 'bmp' });
         if (this.child && !this.child.killed) {
           this.child.kill('SIGTERM');
+        }
+      });
+      // Handle write-after-close errors when stopping - the pipe can
+      // still have buffered data when the FFmpeg child is killed.
+      this.child.stdin.on('error', (err) => {
+        if (err.code !== 'EPIPE') {
+          logger.warn('FFmpeg stdin error', { error: err.message });
         }
       });
       this.captureChild.stdout.pipe(unwrapper).pipe(this.child.stdin);
@@ -829,7 +1153,11 @@ class StreamPusher {
         sourceTitleCandidates: titleCandidates,
         region: payload.captureMode === 'region' ? requestedRegion : null,
         windowRegion: windowRegion || null,
-        windowCaptureMethod
+        windowCaptureMethod,
+        encoder,
+        gpuType,
+        hwaccelEnabled,
+        recordingEnabled
       });
     }
 
@@ -912,6 +1240,29 @@ class StreamPusher {
         return;
       }
       const exitMessage = this._getExitMessage(code);
+
+      // --- Hardware encoder failure auto-downgrade (P1-3) ---
+      const hadHwEncoderFailure = !this.hwEncoderFailed &&
+        HW_ENCODER_FAILURE_PATTERNS.some(p => p.test(exitMessage));
+      if (hadHwEncoderFailure) {
+        this.hwEncoderFailed = true;
+        logger.warn('Hardware encoder failed, auto-downgrading to libx264', {
+          exitMessage,
+          previousEncoder: this.gpuInfo.encoder,
+          gpuType: this.gpuInfo.type
+        });
+        this._emitState('reconnecting', {
+          retry: this.restartCount,
+          message: `硬件编码器不可用，已降级为 CPU 编码 (libx264)。${exitMessage.slice(0, 120)}`
+        });
+        this.retryTimer = setTimeout(() => this.start({
+          ...(this.lastPayload || {}),
+          fps: useFps,
+          bitrate: useBitrate,
+          resolution: `${width}x${height}`
+        }, { isRetry: true }), 1500);
+        return;
+      }
 
       // ---------------------------------------------------------------------
       // Transient-error auto-reconnect (Plan A) — runs BEFORE the per-cause
@@ -1191,6 +1542,8 @@ class StreamPusher {
       this.retryTimer = null;
     }
     this.restartCount = 0;
+    this.recordingService.stopRecording();
+    this.hwEncoderFailed = false;
     // Snapshot the transient-reconnect history before we wipe it, so the
     // operator can correlate "I clicked 停止推流" with "we auto-restarted N
     // times before you stopped" in combined-*.log.
@@ -1215,6 +1568,10 @@ class StreamPusher {
       try { this.captureChild.kill('SIGTERM'); } catch (_) {}
       this.captureChild = null;
     }
+    this.trackCapture?.stop();
+    this.trackCapture = null;
+    this.trackRectChanged = false;
+    this.lastTrackRect = null;
     if (!this.child) {
       logger.info('Stop requested but FFmpeg process is not running');
       this._emitState('stopped');
@@ -1410,6 +1767,8 @@ class StreamPusher {
 
 module.exports = {
   StreamPusher,
+  BmpFrameUnwrapper,
+  RawFrameUnwrapper,
   _private: {
     normalizeWindowTitle,
     buildWindowTitleCandidates,

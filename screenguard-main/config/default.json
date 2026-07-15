@@ -31,6 +31,26 @@
     "defaultBitrate": 1500,
     "defaultResolution": "1280x720"
   },
+  "streaming": {
+    "encoder": "auto",
+    "hwaccel": true,
+    "enableRecording": false,
+    "recordingDir": "./recordings",
+    "recordingSegmentTime": 600,
+    "outputs": [
+      {
+        "type": "local",
+        "enabled": true,
+        "channel": "live/main"
+      }
+    ],
+    "overlay": {
+      "enabled": false,
+      "timestamp": "%{localtime}",
+      "title": "",
+      "watermarkImage": ""
+    }
+  },
   "webrtc": {
     "iceServers": [
       { "urls": "stun:stun.l.google.com:19302" }

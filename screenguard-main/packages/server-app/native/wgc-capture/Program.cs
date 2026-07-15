@@ -27,6 +27,7 @@ public static class Program
         string? waitTitle = null;
         int waitTimeoutMs = 10000;
         bool showHelp = false;
+        string format = "bmp";
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -52,6 +53,9 @@ public static class Program
                         break;
                     case "--wait-timeout":
                         waitTimeoutMs = int.Parse(args[++i]);
+                        break;
+                    case "--format":
+                        format = args[++i].ToLowerInvariant();
                         break;
                     case "--help":
                     case "-h":
@@ -93,7 +97,7 @@ public static class Program
             return 1;
         }
 
-        Console.Error.WriteLine($"[wgc] 启动 hwnd={hwnd} fps={fps} size={width}x{height}");
+        Console.Error.WriteLine($"[wgc] 启动 hwnd={hwnd} fps={fps} size={width}x{height} format={format}");
 
         try
         {
@@ -104,7 +108,7 @@ public static class Program
                 capture.Stop();
             };
             AppDomain.CurrentDomain.ProcessExit += (_, _) => capture.Stop();
-            capture.Start(hwnd, width, height, fps);
+            capture.Start(hwnd, width, height, fps, format);
         }
         catch (Exception ex)
         {
@@ -150,8 +154,11 @@ public static class Program
         Console.Error.WriteLine("  --fps <N>              目标帧率(默认 15)");
         Console.Error.WriteLine("  --width <W>            输出宽度提示(默认 1280)");
         Console.Error.WriteLine("  --height <H>           输出高度提示(默认 720)");
+        Console.Error.WriteLine("  --format <FORMAT>      输出格式: bmp | raw (默认 bmp)");
         Console.Error.WriteLine("  --help                 显示本帮助");
         Console.Error.WriteLine("");
-        Console.Error.WriteLine("输出: stdout 二进制流 [4 字节 LE 长度][BMP 数据] ...");
+        Console.Error.WriteLine("输出: stdout 二进制流");
+        Console.Error.WriteLine("  bmp 模式: [4 字节 LE 长度][BMP 数据] ...");
+        Console.Error.WriteLine("  raw 模式: [4 字节 LE 帧长度][4 字节 LE 宽度][4 字节 LE 高度][4 字节 LE RowPitch][BGRA 原始数据] ...");
     }
 }
