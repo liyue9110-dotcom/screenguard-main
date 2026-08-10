@@ -4,11 +4,8 @@
 // already pulled in via `./src/utils/diagnostic-report` below, and logger
 // resolves its log directory at module-load time.
 //
-// SG_DATA_DIR → %APPDATA%\ScreenGuardServer (config, database — stays on C)
-// SG_LOG_DIR  → <install-dir>\logs\server (winston logs, startup logs, auth-debug)
-//
-// This keeps logs on the installation drive (e.g. D:) instead of C: to
-// avoid filling up the system drive.
+// SG_DATA_DIR → %APPDATA%\ScreenGuardServer (config, database)
+// SG_LOG_DIR  → %APPDATA%\ScreenGuardServer\logs\server (writable for all users)
 // ---------------------------------------------------------------------------
 const { app: _earlyApp, BrowserWindow: _earlyBrowserWindow } = require("electron");
 const _earlyPath = require("path");
@@ -32,19 +29,19 @@ function _resolveSgDataDir() {
 
 function _resolveLogDir() {
   if (process.env.SG_LOG_DIR) return process.env.SG_LOG_DIR;
-  // In packaged mode, use the directory containing the exe (installation root).
-  // In dev mode, use app.getAppPath() (the project root).
+  // Logs go to %APPDATA% (always user-writable), not the installation
+  // directory which requires admin privileges under Program Files.
   try {
-    if (_earlyApp?.isPackaged && _earlyApp?.getPath) {
-      return _earlyPath.join(_earlyPath.dirname(_earlyApp.getPath("exe")), "logs", "server");
+    if (process.platform === 'win32' && process.env.APPDATA) {
+      return _earlyPath.join(process.env.APPDATA, 'ScreenGuardServer', 'logs', 'server');
     }
   } catch (_) {}
   try {
-    if (_earlyApp?.getAppPath) {
-      return _earlyPath.join(_earlyApp.getAppPath(), "logs", "server");
+    if (_earlyApp?.getPath) {
+      return _earlyPath.join(_earlyApp.getPath('userData'), 'logs', 'server');
     }
   } catch (_) {}
-  return _earlyPath.resolve(__dirname, "logs", "server");
+  return _earlyPath.resolve(__dirname, 'logs', 'server');
 }
 
 if (!process.env.SG_DATA_DIR) {
