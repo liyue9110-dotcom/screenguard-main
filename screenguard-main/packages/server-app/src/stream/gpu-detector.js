@@ -9,14 +9,20 @@ const GPU_TYPES = {
 
 const ENCODER_MAP = {
   [GPU_TYPES.NVIDIA]: { h264: 'h264_nvenc', hevc: 'hevc_nvenc' },
-  [GPU_TYPES.AMD]: { h264: 'h264_amf', hevc: 'hevc_amf' },
+  // Some customer AMD drivers expose AMF but cannot keep the encoder and
+  // Windows Graphics Capture device stable in the same process.  In that
+  // situation FFmpeg either exits before the first frame or WGC reports
+  // DXGI_ERROR_DEVICE_REMOVED.  720p/15fps is inexpensive enough for the CPU,
+  // so auto mode favours the deterministic software encoder on AMD hosts.
+  // An explicitly configured h264_amf encoder is still supported below.
+  [GPU_TYPES.AMD]: { h264: 'libx264', hevc: 'libx265' },
   [GPU_TYPES.INTEL]: { h264: 'h264_qsv', hevc: 'hevc_qsv' },
   [GPU_TYPES.NONE]: { h264: 'libx264', hevc: 'libx265' }
 };
 
 const PRESET_MAP = {
   h264_nvenc: { preset: 'll', rc: 'vbr' },
-  h264_amf: { usage: 'lowlatency', quality: 'speed', rc: 'vbr' },
+  h264_amf: { usage: 'lowlatency', quality: 'speed', rc: 'vbr_latency' },
   h264_qsv: { preset: 'veryfast', look_ahead: '0' },
   libx264: { preset: 'faster', tune: 'zerolatency' }
 };
@@ -134,7 +140,10 @@ function buildEncoderArgs(encoder, fps, bitrate, width, height) {
       args.push(
         '-usage', preset.usage || 'lowlatency',
         '-quality', preset.quality || 'speed',
-        '-rc', preset.rc || 'vbr',
+        // The bundled FFmpeg AMF encoder accepts vbr_peak/vbr_latency, not
+        // the generic value "vbr". Keep this valid for administrators who
+        // explicitly opt into h264_amf instead of auto mode.
+        '-rc', preset.rc || 'vbr_latency',
         '-b:v', `${bitrate}k`,
         '-maxrate', `${Math.floor(bitrate * 1.2)}k`,
         '-bufsize', `${bitrate * 2}k`,
@@ -255,8 +264,10 @@ function detectFullGpuInfo() {
     type: gpuType,
     encoder,
     hwaccelArgs,
-    hasHardwareEncoder: gpuType !== GPU_TYPES.NONE,
-    description: descriptions[gpuType] || 'Software (libx264)',
+    hasHardwareEncoder: !['libx264', 'libx265'].includes(encoder),
+    description: gpuType === GPU_TYPES.AMD && encoder === 'libx264'
+      ? 'Software (libx264, AMD compatibility mode)'
+      : (descriptions[gpuType] || 'Software (libx264)'),
     gpus: gpus.map(g => ({
       name: g.name,
       vramMB: g.vramMB,

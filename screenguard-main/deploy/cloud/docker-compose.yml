@@ -1,0 +1,22 @@
+services:
+  screenguard-cloud:
+    build:
+      context: ../..
+      dockerfile: deploy/cloud/Dockerfile
+    container_name: screenguard-cloud
+    restart: unless-stopped
+    environment:
+      NODE_CONFIG_DIR: /cloud-config
+      SG_DATA_DIR: /data
+      SG_LOG_DIR: /data/logs/server
+      SG_CLOUD_INGEST_KEY: ${SG_CLOUD_INGEST_KEY}
+      SG_CLOUD_JWT_SECRET: ${SG_CLOUD_JWT_SECRET}
+      SG_CLOUD_ADMIN_SECRET: ${SG_CLOUD_ADMIN_SECRET}
+    volumes:
+      - ./config:/cloud-config:ro
+      - ./data:/data
+    ports:
+      - "13000:13000"
+      - "11935:11935"
+      - "443:11935"
+      - "18000:18000"

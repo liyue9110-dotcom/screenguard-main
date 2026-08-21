@@ -1,0 +1,57 @@
+{
+  "server": {
+    "host": "0.0.0.0",
+    "apiPort": 13000,
+    "rtmpPort": 11935,
+    "httpFlvPort": 18000
+  },
+  "database": {
+    "dialect": "sqlite",
+    "storage": "screenguard-cloud.sqlite"
+  },
+  "auth": {
+    "jwtSecret": "set-by-environment",
+    "tokenExpiry": "30m",
+    "adminSecret": "set-by-environment",
+    "heartbeatTimeoutSec": 90,
+    "heartbeatCheckIntervalSec": 10
+  },
+  "viewerLock": {
+    "timeoutSec": 45
+  },
+  "provisioning": {
+    "defaultLicenseKey": "SG-AUTO-USER-0001"
+  },
+  "host": {
+    "secret": "cloud-local-publish-unused",
+    "tokenExpiry": "30m"
+  },
+  "capture": {
+    "defaultFps": 15,
+    "defaultBitrate": 1500,
+    "defaultResolution": "1280x720"
+  },
+  "streaming": {
+    "encoder": "auto",
+    "hwaccel": false,
+    "enableRecording": false,
+    "recordingDir": "/data/recordings",
+    "recordingSegmentTime": 600,
+    "outputs": [],
+    "overlay": { "enabled": false, "timestamp": "", "title": "", "watermarkImage": "" }
+  },
+  "cloud": {
+    "acceptRemotePublish": true,
+    "allowAuthenticatedViewers": true,
+    "disableLanDiscovery": true,
+    "ingestKey": "set-by-environment"
+  },
+  "webrtc": {
+    "iceServers": [{ "urls": "stun:stun.l.google.com:19302" }]
+  },
+  "security": {
+    "cameraSnapshotInterval": 300,
+    "screenshotDetectionEnabled": true,
+    "recordingDetectionEnabled": true
+  }
+}

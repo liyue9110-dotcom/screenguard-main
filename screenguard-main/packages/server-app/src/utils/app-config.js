@@ -37,10 +37,16 @@ function ensureNodeConfigDir() {
   // even when an older build left a stale/incomplete file behind.
   // Users who need to override values should drop a `local.json` next to
   // default.json (the standard node-config layout), not edit default.json.
-  const bundled =
-    process.env.SG_BUNDLED_DEFAULT_CONFIG ||
-    (process.resourcesPath ? path.join(process.resourcesPath, "config", "default.json") : null) ||
-    path.resolve(__dirname, "../../../../config/default.json");
+  // In Electron development mode process.resourcesPath exists, but its
+  // resources/config/default.json does not. Selecting it merely because the
+  // path string is non-empty left the old AppData config untouched, so the
+  // dev start script kept using a stale local-only streaming output. Pick the
+  // first candidate that actually exists instead.
+  const bundled = [
+    process.env.SG_BUNDLED_DEFAULT_CONFIG || null,
+    process.resourcesPath ? path.join(process.resourcesPath, "config", "default.json") : null,
+    path.resolve(__dirname, "../../../../config/default.json")
+  ].filter(Boolean).find((candidate) => fs.existsSync(candidate));
   if (bundled && fs.existsSync(bundled)) {
     fs.copyFileSync(bundled, targetDefault);
   } else if (!fs.existsSync(targetDefault)) {

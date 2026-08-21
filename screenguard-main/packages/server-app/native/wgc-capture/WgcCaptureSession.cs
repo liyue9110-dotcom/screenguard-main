@@ -171,7 +171,6 @@ public sealed class WgcCaptureSession : IDisposable
                 throw new InvalidOperationException("IDirect3D11CaptureFramePool::CreateCaptureSession 返回 null");
             }
             var session = (IGraphicsCaptureSession)Marshal.GetObjectForIUnknown(_sessionPtr);
-            session.put_IsCursorCaptureEnabled(false);
             session.StartCapture();
             Console.Error.WriteLine("[wgc] 已启动 WGC 捕获会话");
 
@@ -231,17 +230,20 @@ public sealed class WgcCaptureSession : IDisposable
         _lastFrameTicks = now;
 
         // 1) frame.Surface -> IDirect3DSurface
-        var frame = (IDirect3D11CaptureFrame)Marshal.GetObjectForIUnknown(framePtr);
-        frame.get_Surface(out IntPtr surfacePtr);
-        if (surfacePtr == IntPtr.Zero) return;
+        IntPtr surfacePtr = WinRt.GetDirect3D11CaptureFrameSurface(framePtr);
+        if (surfacePtr == IntPtr.Zero)
+        {
+            try { WinRt.Close(framePtr); } catch { }
+            return;
+        }
         try
         {
             // 2) IDirect3DSurface -> IDXGISurface (via IDirect3DDxgiInterfaceAccess)
             IntPtr dxgiSurfaceUnknown = WinRt.CreateDxgiSurfaceFromDirect3DSurface(surfacePtr);
+            if (dxgiSurfaceUnknown == IntPtr.Zero) return;
             try
             {
-                var dxgiSurface = new Vortice.DXGI.IDXGISurface(dxgiSurfaceUnknown);
-                using var sourceTexture = dxgiSurface.QueryInterface<ID3D11Texture2D>();
+                using var sourceTexture = new ID3D11Texture2D(dxgiSurfaceUnknown);
                 var srcDesc = sourceTexture.Description;
 
                 // 3) 重建 staging 纹理匹配源尺寸
@@ -367,6 +369,7 @@ public sealed class WgcCaptureSession : IDisposable
         finally
         {
             Marshal.Release(surfacePtr);
+            try { WinRt.Close(framePtr); } catch { }
         }
     }
 
@@ -380,11 +383,13 @@ public sealed class WgcCaptureSession : IDisposable
         Stop();
         if (_sessionPtr != IntPtr.Zero)
         {
+            try { WinRt.Close(_sessionPtr); } catch { }
             try { Marshal.Release(_sessionPtr); } catch { }
             _sessionPtr = IntPtr.Zero;
         }
         if (_framePoolPtr != IntPtr.Zero)
         {
+            try { WinRt.Close(_framePoolPtr); } catch { }
             try { Marshal.Release(_framePoolPtr); } catch { }
             _framePoolPtr = IntPtr.Zero;
         }

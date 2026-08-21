@@ -6,8 +6,9 @@
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$Title,
+    [string]$Title = '',
+
+    [long]$Hwnd = 0,
 
     [int]$Fps = 15,
 
@@ -49,6 +50,9 @@ public class WinCap {
 
     [DllImport("user32.dll")]
     public static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hwnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder text, int count);
@@ -158,9 +162,12 @@ function ConvertTo-BmpBytes([System.Drawing.Bitmap]$bmp) {
 }
 
 # --- 主流程 ---
-$hwnd = Find-WindowByTitle -target $Title -timeoutMs $StartupTimeoutMs
+$hwnd = [IntPtr]$Hwnd
+if ($hwnd -eq [IntPtr]::Zero -or -not [WinCap]::IsWindow($hwnd)) {
+    $hwnd = Find-WindowByTitle -target $Title -timeoutMs $StartupTimeoutMs
+}
 if ($hwnd -eq [IntPtr]::Zero) {
-    [Console]::Error.WriteLine("ERROR: window not found for title='$Title' within ${StartupTimeoutMs}ms")
+    [Console]::Error.WriteLine("ERROR: invalid hwnd=$Hwnd and window not found for title='$Title' within ${StartupTimeoutMs}ms")
     exit 2
 }
 
@@ -182,8 +189,7 @@ while ($true) {
 
     $frameStart = $sw.ElapsedMilliseconds
 
-    $hwnd = Find-WindowByTitle -target $Title -timeoutMs 1
-    if ($hwnd -eq [IntPtr]::Zero) {
+    if (-not [WinCap]::IsWindow($hwnd)) {
         $hwnd = Find-WindowByTitle -target $Title -timeoutMs 2000
         if ($hwnd -eq [IntPtr]::Zero) {
             [Console]::Error.WriteLine("capture-window: window disappeared, exiting")

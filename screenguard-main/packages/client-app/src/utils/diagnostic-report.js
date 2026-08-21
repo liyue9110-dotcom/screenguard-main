@@ -124,8 +124,13 @@ function buildReadme(mode, policy) {
   ].join("\n");
 }
 
-function getSafeDiagnosticPath(timestamp) {
+function getSafeDiagnosticPath(timestamp, options = {}) {
   const filename = `ScreenGuard-Diagnostic-client-${timestamp}.zip`;
+  if (options.forUpload === true) {
+    const uploadDir = path.join(app.getPath("userData"), "diagnostic-upload");
+    fs.mkdirSync(uploadDir, { recursive: true });
+    return path.join(uploadDir, filename);
+  }
   const candidates = [
     app.getPath("desktop"),
     app.getPath("downloads"),
@@ -251,9 +256,9 @@ async function validateZipOrThrow(filePath) {
   }
 }
 
-async function generateClientDiagnosticReport(runtimeState = {}) {
+async function generateClientDiagnosticReport(runtimeState = {}, options = {}) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const filePath = getSafeDiagnosticPath(timestamp);
+  const filePath = getSafeDiagnosticPath(timestamp, options);
 
   const plans = [
     { includeAllLogs: true, onlyRecentTwoDays: false, errorOnlyLogs: false, label: "all-logs" },

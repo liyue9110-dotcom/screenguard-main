@@ -1,9 +1,40 @@
 const express = require("express");
 const asyncHandler = require("../utils/async-handler");
 const { requireClientAuth } = require("../middleware/auth.middleware");
+const viewerLockService = require("../services/viewer-lock.service");
+const licenseService = require("../services/license.service");
 
 module.exports = function createStreamRoutes(mediaRelay, streamController) {
   const router = express.Router();
+
+  async function acquireViewerLock(req, res) {
+    const activeSession = await licenseService.validateActiveSession(
+      req.user?.sessionId,
+      req.user?.licenseId
+    );
+    if (!activeSession.ok) {
+      return res.status(401).json({
+        ok: false,
+        code: activeSession.code,
+        message: "登录会话已失效，请重新登录"
+      });
+    }
+    const result = viewerLockService.acquire({
+      sessionId: req.user?.sessionId,
+      licenseId: req.user?.licenseId,
+      deviceId: activeSession.session?.device_id || req.user?.deviceId
+    });
+    if (result.ok) {
+      return res.json({ ok: true, slot_free: true, viewer_lock: result.lock });
+    }
+    const status = result.code === "VIEWER_OCCUPIED" ? 409 : 401;
+    return res.status(status).json({
+      ok: false,
+      code: result.code,
+      message: result.message || "无法取得观看权限",
+      viewer_lock: result.lock || viewerLockService.getStatus()
+    });
+  }
 
   router.get(
     "/status",
@@ -16,14 +47,38 @@ module.exports = function createStreamRoutes(mediaRelay, streamController) {
     "/viewer-slot",
     requireClientAuth,
     asyncHandler(async (_req, res) => {
-      if (mediaRelay.hasViewerSlot()) {
-        return res.json({ ok: true, slot_free: true });
-      }
-      return res.status(409).json({
-        ok: false,
-        code: "VIEWER_OCCUPIED",
-        message: "当前已经有设备登录，请退出当前设备"
+      return await acquireViewerLock(_req, res);
+    })
+  );
+
+  router.post(
+    "/viewer-lock/acquire",
+    requireClientAuth,
+    asyncHandler(async (req, res) => await acquireViewerLock(req, res))
+  );
+
+  router.get(
+    "/viewer-lock/status",
+    asyncHandler(async (req, res) => {
+      const owner = {
+        sessionId: req.user?.sessionId,
+        licenseId: req.user?.licenseId,
+        deviceId: req.user?.deviceId
+      };
+      res.json({
+        ok: true,
+        owned: req.admin ? false : viewerLockService.isOwner(owner),
+        viewer_lock: viewerLockService.getStatus({ connected: mediaRelay.viewerCount > 0 })
       });
+    })
+  );
+
+  router.post(
+    "/viewer-lock/force-release",
+    asyncHandler(async (req, res) => {
+      if (!req.admin) return res.status(403).json({ message: "Admin authorization required" });
+      const result = viewerLockService.forceRelease("admin-force-release");
+      res.json(result);
     })
   );
 

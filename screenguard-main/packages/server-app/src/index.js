@@ -6,25 +6,63 @@ const { DataTypes } = require("sequelize");
 const fs = require("fs");
 const path = require("path");
 const config = require("./utils/app-config");
-const { sequelize, VoiceCallLog } = require("./models");
+const { sequelize, Customer, License, VoiceCallLog } = require("./models");
+const { getModuleLogger } = require("./utils/logger");
 const createApiRouter = require("./api");
 const MediaRelay = require("./relay/media-server");
 const authService = require("./services/auth.service");
 const licenseService = require("./services/license.service");
+const viewerLockService = require("./services/viewer-lock.service");
 const { setupSignalingServer } = require("./signaling/signaling-server");
 const StreamController = require("./stream/stream-controller");
 const { startDiscoveryServer } = require("./discovery/server-discovery");
 
 let serverRuntime = null;
 let heartbeatCleanupTimer = null;
+const startupLogger = getModuleLogger("startup");
+
+async function ensureDefaultLicense() {
+  const licenseKey = String(config.get("provisioning.defaultLicenseKey") || "")
+    .trim()
+    .toUpperCase();
+  if (!/^SG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(licenseKey)) {
+    startupLogger.warn("Default License provisioning skipped: invalid configured key");
+    return;
+  }
+
+  const existingLicense = await License.findOne({ where: { license_key: licenseKey } });
+  if (existingLicense) return;
+
+  const [customer] = await Customer.findOrCreate({
+    where: { name: "默认客户", company: "ScreenGuard" },
+    defaults: {
+      status: "active",
+      notes: "服务端自动创建"
+    }
+  });
+  await License.create({
+    customer_id: customer.id,
+    license_key: licenseKey,
+    license_type: "yearly",
+    start_date: "2026-01-01",
+    end_date: "2099-12-31",
+    status: "active"
+  });
+  startupLogger.info("Default License provisioned", {
+    license: `${licenseKey.slice(0, 7)}***${licenseKey.slice(-4)}`
+  });
+}
 
 function startHeartbeatCleanup() {
   if (heartbeatCleanupTimer) return;
   const intervalSec = Number(config.get("auth.heartbeatCheckIntervalSec") || 60);
-  heartbeatCleanupTimer = setInterval(() => {
-    licenseService.cleanupStaleSessions().catch((error) => {
+  heartbeatCleanupTimer = setInterval(async () => {
+    try {
+      await licenseService.cleanupStaleSessions();
+      viewerLockService.cleanupExpired();
+    } catch (error) {
       console.error("Heartbeat cleanup failed", error);
-    });
+    }
   }, intervalSec * 1000);
   if (typeof heartbeatCleanupTimer.unref === "function") heartbeatCleanupTimer.unref();
 }
@@ -129,6 +167,7 @@ async function startServerApp(options = {}) {
 
   await sequelize.authenticate();
   await ensureSchemaPatches();
+  await ensureDefaultLicense();
 
   const app = express();
   expressWs(app);
@@ -192,6 +231,9 @@ async function startServerApp(options = {}) {
     authService,
     onStatusChange: signaling.broadcastStatus
   });
+  viewerLockService.setReleaseHandler(({ reason }) => {
+    mediaRelay.dropViewers(reason || "viewer-lock-released");
+  });
   mediaRelay.start();
 
   const streamController = new StreamController({
@@ -223,10 +265,14 @@ async function startServerApp(options = {}) {
     throw error;
   });
 
-  const discoveryServer = startDiscoveryServer({
-    apiPort,
-    httpFlvPort: config.get("server.httpFlvPort")
-  });
+  const discoveryEnabled = !config.has("cloud.disableLanDiscovery") ||
+    config.get("cloud.disableLanDiscovery") !== true;
+  const discoveryServer = discoveryEnabled
+    ? startDiscoveryServer({
+        apiPort,
+        httpFlvPort: config.get("server.httpFlvPort")
+      })
+    : { close: () => {} };
 
   serverRuntime = {
     app,
@@ -239,6 +285,7 @@ async function startServerApp(options = {}) {
       streamController.shutdown();
       discoveryServer.close();
       mediaRelay.stop();
+      viewerLockService.setReleaseHandler(null);
       await closeHttpServer(httpServer);
       serverRuntime = null;
     }

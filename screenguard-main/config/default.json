@@ -6,9 +6,15 @@
     "httpFlvPort": 8000
   },
   "client": {
-    "serverHost": "127.0.0.1"
+    "serverHost": "127.0.0.1",
+    "lockBundledEndpoint": true,
+    "discoveryEnabled": false,
+    "apiProtocol": "http",
+    "flvProtocol": "http"
   },
   "database": {
+    "dialect": "sqlite",
+    "storage": "screenguard.sqlite",
     "host": "localhost",
     "port": 3306,
     "user": "screenguard",
@@ -19,12 +25,38 @@
     "jwtSecret": "sg-jwt-secret-change-in-production",
     "tokenExpiry": "30m",
     "adminSecret": "sg-admin-secret-change-in-production",
-    "heartbeatTimeoutSec": 30,
+    "heartbeatTimeoutSec": 90,
     "heartbeatCheckIntervalSec": 10
+  },
+  "viewerLock": {
+    "timeoutSec": 45
+  },
+  "updates": {
+    "enabled": true,
+    "channel": "stable",
+    "checkOnStartup": true,
+    "startupDelayMs": 8000,
+    "checkIntervalHours": 6
+  },
+  "provisioning": {
+    "defaultLicenseKey": "SG-AUTO-USER-0001"
   },
   "host": {
     "secret": "sg-host-secret-change-in-production",
     "tokenExpiry": "30m"
+  },
+  "cloud": {
+    "acceptRemotePublish": false,
+    "allowAuthenticatedViewers": false,
+    "disableLanDiscovery": false,
+    "ingestKey": "",
+    "publicHost": "",
+    "apiPort": 13000,
+    "rtmpPort": 11935,
+    "httpFlvPort": 18000,
+    "healthCheckTimeoutMs": 3000,
+    "ingestFallbackPorts": [443],
+    "ingestProbeTimeoutMs": 1500
   },
   "capture": {
     "defaultFps": 15,
@@ -42,6 +74,11 @@
         "type": "local",
         "enabled": true,
         "channel": "live/main"
+      },
+      {
+        "type": "rtmp",
+        "enabled": false,
+        "url": ""
       }
     ],
     "overlay": {

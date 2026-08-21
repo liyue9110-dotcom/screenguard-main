@@ -19,7 +19,10 @@ function normalizeIp(ip = "") {
 function ensureClientIp(req, payload) {
   if (!payload?.clientIp) return true;
   const requestIp = normalizeIp(req.ip);
-  return normalizeIp(payload.clientIp) === requestIp && isClientIpAllowed(requestIp);
+  const sameIp = normalizeIp(payload.clientIp) === requestIp;
+  const cloudAllowsLicensedClients = config.has("cloud.allowAuthenticatedViewers") &&
+    config.get("cloud.allowAuthenticatedViewers") === true;
+  return sameIp && (cloudAllowsLicensedClients || isClientIpAllowed(requestIp));
 }
 
 function requireClientAuth(req, res, next) {
@@ -57,11 +60,6 @@ function requireClientOrAdmin(req, res, next) {
   }
   try {
     if (!bearer) {
-      // Write to a raw file so this lands somewhere we can read.
-      const logDir = process.env.SG_LOG_DIR || (process.env.SG_DATA_DIR ? require("path").join(process.env.SG_DATA_DIR, "logs", "server") : "");
-      const logPath = logDir ? require("path").join(logDir, "auth-debug.log") : "";
-      const entry = "[" + new Date().toISOString() + "] UNAUTHORIZED path=" + req.path + " adminHeader=" + JSON.stringify(adminFromHeader) + " adminSecret=" + JSON.stringify(adminSecret) + " configSecret=" + JSON.stringify(config.get("auth.adminSecret")) + "\n";
-      if (logPath) try { require("fs").appendFileSync(logPath, entry); } catch (_) {}
       return res.status(401).json({ message: "Unauthorized" });
     }
     req.user = jwt.verify(bearer, config.get("auth.jwtSecret") || "sg-jwt-secret-change-in-production");

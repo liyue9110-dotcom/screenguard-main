@@ -1,6 +1,6 @@
 {
   "name": "screenguard",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "ScreenGuard V2 monorepo",
   "workspaces": [
@@ -20,6 +20,8 @@
     "pack:server": "bash scripts/pack-server.sh",
     "pack:client": "bash scripts/pack-client.sh",
     "pack:all": "npm run pack:server && npm run pack:client && npm run checksum:installers",
+    "test:updates": "node scripts/test-update-center.js",
+    "test:cloud-ingest": "node scripts/test-cloud-ingest.js",
     "smoke-test": "npm --workspace @screenguard/smoke-test run smoke-test",
     "smoke-test:list": "npm --workspace @screenguard/smoke-test run smoke-test:list",
     "smoke-test:api": "npm --workspace @screenguard/smoke-test run smoke-test:api",

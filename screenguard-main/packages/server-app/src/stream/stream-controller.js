@@ -1,5 +1,9 @@
 const config = require('../utils/app-config');
 const { StreamPusher } = require('./stream-pusher');
+const { selectReachableRtmpOutputs } = require('../services/cloud-ingest.service');
+const { getModuleLogger } = require('../utils/logger');
+
+const logger = getModuleLogger('stream-controller');
 
 const ALLOWED_RESOLUTION = new Set(['1280x720', '1920x1080']);
 const ALLOWED_FPS = new Set([10, 15, 25]);
@@ -212,12 +216,31 @@ class StreamController {
     // "Conversion failed!" because NMS rejects the new publisher.
     await this._waitForNmsRelease();
 
+    const ingestSelection = await selectReachableRtmpOutputs(
+      this.runtime.streaming.outputs,
+      {
+        fallbackPorts: config.has('cloud.ingestFallbackPorts')
+          ? config.get('cloud.ingestFallbackPorts')
+          : [443],
+        timeoutMs: config.has('cloud.ingestProbeTimeoutMs')
+          ? Number(config.get('cloud.ingestProbeTimeoutMs'))
+          : 1500
+      }
+    );
+    const activeIngest = ingestSelection.selections[0] || null;
+    this.runtime.streaming.activeIngest = activeIngest;
+    if (activeIngest) {
+      logger.info('Cloud ingest endpoint selected', activeIngest);
+    }
+    this._emit({ reason: 'cloud-ingest-selected', cloudIngest: activeIngest });
+
     this.pusher.start({
       captureMode: this.runtime.source.mode,
       sourceId: this.runtime.source.id,
       sourceName: this.runtime.source.name,
       sourceTitleCandidates: this.runtime.source.titleCandidates,
       captureBackend: override.captureBackend,
+      streamingOutputs: ingestSelection.outputs,
       region: this.runtime.source.region,
       ...configPayload
     });

@@ -52,15 +52,24 @@ const fs = require("fs");
 const os = require("os");
 const crypto = require("crypto");
 const { generateClientDiagnosticReport } = require("./src/utils/diagnostic-report");
+const { uploadDiagnosticReport } = require("./src/services/diagnostic-upload.service");
 
 let mainWindow = null;
-const APP_VERSION = "2.0.0";
+const APP_VERSION = app.getVersion();
 const DISCOVERY_PORT = 39200;
 const DISCOVERY_REQUEST = "SCREEN_GUARD_DISCOVER_V1";
 const CLIENT_STATE_VERSION = 1;
 let activeSession = null; // { token, sessionId, apiBase, savedAt }
 let logoutInFlight = false;
 let isQuitting = false;
+let updateManager = null;
+
+function loadUpdateManagerFactory() {
+  const modulePath = app.isPackaged
+    ? path.join(process.resourcesPath, "update", "update-manager.js")
+    : path.join(__dirname, "..", "update-common", "update-manager.js");
+  return require(modulePath).createUpdateManager;
+}
 
 function getStartupLogPath() {
   const day = new Date().toISOString().slice(0, 10);
@@ -139,7 +148,10 @@ function writeClientState(nextState) {
 
 function normalizeDeviceId(value) {
   const raw = String(value || "").trim();
-  if (/^client-[A-Za-z0-9_-]{4,64}$/.test(raw)) return raw;
+  // Older clients used client-<number>; current renderer-generated IDs use
+  // r-<random>. Accept both so a successfully authenticated binding can be
+  // persisted across application restarts and upgrades.
+  if (/^(?:client|r|h)-[A-Za-z0-9_-]{1,64}$/.test(raw)) return raw;
   return "";
 }
 
@@ -153,6 +165,9 @@ function normalizeLicenseBinding(value) {
   const licenseKey = String(value.licenseKey || "").trim().toUpperCase();
   const deviceId = normalizeDeviceId(value.deviceId);
   if (!/^SG-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(licenseKey) || !deviceId) return null;
+  // This key was automatically injected by early installers. It is not an
+  // administrator-issued client credential and must never survive upgrades.
+  if (licenseKey === "SG-AUTO-USER-0001") return null;
   return {
     licenseKey,
     deviceId,
@@ -196,6 +211,10 @@ function ensureConfigDir() {
   const candidates = [
     process.env.SG_BUNDLED_DEFAULT_CONFIG,
     process.resourcesPath ? path.join(process.resourcesPath, "config", "default.json") : null,
+    // Source/script launches do not have electron-builder's extraResources.
+    // Use the same client-only cloud endpoint config that is bundled into the
+    // installer instead of falling back to the server's LAN configuration.
+    path.resolve(__dirname, "build/client-default.json"),
     path.resolve(__dirname, "../../config/default.json")
   ].filter(Boolean);
 
@@ -222,6 +241,7 @@ function findBundledConfig() {
   return [
     process.env.SG_BUNDLED_DEFAULT_CONFIG,
     process.resourcesPath ? path.join(process.resourcesPath, "config", "default.json") : null,
+    path.resolve(__dirname, "build/client-default.json"),
     path.resolve(__dirname, "../../config/default.json")
   ].filter(Boolean).find((item) => fs.existsSync(item));
 }
@@ -241,6 +261,10 @@ function mergeConfig(defaults = {}, current = {}) {
     webrtc: {
       ...(defaults.webrtc || {}),
       ...(current.webrtc || {})
+    },
+    updates: {
+      ...(defaults.updates || {}),
+      ...(current.updates || {})
     }
   };
 }
@@ -387,7 +411,18 @@ async function loadRuntimeConfig() {
   const cfgPath = ensureConfigDir();
   const bundledCfg = readJsonFile(findBundledConfig()) || {};
   const cfg = mergeConfig(bundledCfg, readJsonFile(cfgPath) || {});
-  if (bundledCfg.client?.serverHost) {
+  if (bundledCfg.client?.lockBundledEndpoint === true) {
+    cfg.server = {
+      ...(cfg.server || {}),
+      apiPort: bundledCfg.server?.apiPort,
+      rtmpPort: bundledCfg.server?.rtmpPort,
+      httpFlvPort: bundledCfg.server?.httpFlvPort
+    };
+    cfg.client = {
+      ...(cfg.client || {}),
+      ...bundledCfg.client
+    };
+  } else if (bundledCfg.client?.serverHost) {
     cfg.client = {
       ...(cfg.client || {}),
       serverHost: bundledCfg.client.serverHost
@@ -395,7 +430,8 @@ async function loadRuntimeConfig() {
   }
   const localIpv4s = getLocalIpv4List();
   const configServerHost = normalizeServerHost(cfg.client?.serverHost);
-  let discoveryResult = await discoverServer();
+  const discoveryEnabled = cfg.client?.discoveryEnabled !== false;
+  let discoveryResult = discoveryEnabled ? await discoverServer() : null;
   if (!discoveryResult && isLoopbackHost(configServerHost)) {
     discoveryResult = await scanLocalSubnetForServer({
       localIpv4s,
@@ -423,23 +459,28 @@ async function loadRuntimeConfig() {
   const apiPort = discoveryResult?.apiPort || cfg.server.apiPort;
   const httpFlvPort = discoveryResult?.httpFlvPort || cfg.server.httpFlvPort;
   const discovery = discoveryResult?.status || "not_found";
+  const endpointLocked = bundledCfg.client?.lockBundledEndpoint === true;
 
   const runtime = {
     version: APP_VERSION,
+    clientBuild: "cloud-endpoint-lock-20260818-1",
     serverHost,
     configServerHost,
+    endpointLocked,
     discovery,
     discoveryAllowed: !!discoveryResult?.allowed,
     discoveryServerHost: discoveryResult?.serverHost || "",
     discoveryServerIps: discoveryResult?.serverIps || [],
     cachedServerHost: readCachedServerHost(),
     localIpv4s,
-    apiBase: `http://${serverHost}:${apiPort}`,
-    flvBase: `http://${serverHost}:${httpFlvPort}`,
+    apiBase: `${cfg.client?.apiProtocol || "http"}://${serverHost}:${apiPort}`,
+    flvBase: `${cfg.client?.flvProtocol || "http"}://${serverHost}:${httpFlvPort}`,
+    updates: cfg.updates || {},
     webrtcIceServers: cfg.webrtc?.iceServers || [{ urls: "stun:stun.l.google.com:19302" }]
   };
   appendStartupLog("runtime_config_loaded", {
     discovery,
+    endpointLocked,
     discoveryAllowed: runtime.discoveryAllowed,
     serverHost,
     configServerHost,
@@ -539,8 +580,33 @@ ipcMain.handle("sg:get-runtime", async () => {
   return loadRuntimeConfig();
 });
 
+ipcMain.handle("sg:check-for-updates", async () => {
+  if (!updateManager) return { skipped: true, reason: "not_ready" };
+  return updateManager.check({ manual: true });
+});
+
 ipcMain.handle("sg:get-client-state", async (_event, options = {}) => {
   return getOrCreateClientState(options?.fallbackDeviceId);
+});
+
+ipcMain.handle("sg:save-client-state", async (_event, next = {}) => {
+  const current = getOrCreateClientState(next?.deviceId);
+  const deviceId = normalizeDeviceId(next?.deviceId) || current.deviceId;
+  const requestedBinding = normalizeLicenseBinding(next?.licenseBinding);
+  const licenseBinding = requestedBinding?.deviceId === deviceId
+    ? requestedBinding
+    : null;
+  writeClientState({
+    ...readClientState(),
+    deviceId,
+    licenseBinding
+  });
+  appendStartupLog("client_state_saved", {
+    deviceId,
+    hasLicenseBinding: !!licenseBinding,
+    license: licenseBinding ? maskLicenseKey(licenseBinding.licenseKey) : "-"
+  });
+  return { ok: true, deviceId, licenseBinding };
 });
 
 ipcMain.handle("sg:save-license-binding", async (_event, binding) => {
@@ -615,6 +681,54 @@ ipcMain.handle("sg:export-diagnostic-report", async () => {
   } catch (error) {
     appendStartupLog("diagnostic_export_failed", { error });
     throw error;
+  }
+});
+
+ipcMain.handle("sg:upload-diagnostic-report", async () => {
+  appendStartupLog("diagnostic_upload_requested");
+  let report = null;
+  try {
+    const runtime = await loadRuntimeConfig();
+    const clientState = getOrCreateClientState();
+    const bundledConfig = readJsonFile(findBundledConfig()) || {};
+    const cloud = bundledConfig.cloud || {};
+    const remoteOutput = Array.isArray(bundledConfig.streaming?.outputs)
+      ? bundledConfig.streaming.outputs.find((item) => item?.enabled !== false && item?.type === "rtmp" && item?.url)
+      : null;
+    let keyFromOutput = "";
+    try { keyFromOutput = new URL(remoteOutput?.url || "").searchParams.get("ingestKey") || ""; } catch (_error) {}
+    const protocol = String(cloud.apiProtocol || bundledConfig.client?.apiProtocol || "http").replace(":", "");
+    const host = String(cloud.publicHost || runtime.serverHost || "").trim();
+    const apiPort = Number(cloud.apiPort || new URL(runtime.apiBase).port || 13000);
+    report = await generateClientDiagnosticReport({
+      apiBase: runtime.apiBase,
+      flvBase: runtime.flvBase,
+      windowVisible: !!mainWindow && mainWindow.isVisible(),
+      discovery: runtime.discovery,
+      discoveryAllowed: runtime.discoveryAllowed,
+      discoveryServerHost: runtime.discoveryServerHost,
+      discoveryServerIps: runtime.discoveryServerIps,
+      configServerHost: runtime.configServerHost,
+      localIpv4s: runtime.localIpv4s,
+      deviceId: clientState.deviceId,
+      licenseBinding: clientState.licenseBinding
+    }, { forUpload: true });
+    const result = await uploadDiagnosticReport({
+      filePath: report.filePath,
+      strategy: `client-${report.strategy}`,
+      appVersion: APP_VERSION,
+      endpoint: `${protocol}://${host}:${apiPort}/api/diagnostics/upload`,
+      ingestKey: String(cloud.ingestKey || keyFromOutput || "").trim()
+    });
+    appendStartupLog("diagnostic_upload_finished", { reportId: result.reportId, size: report.size });
+    return { ...result, size: report.size, strategy: report.strategy };
+  } catch (error) {
+    appendStartupLog("diagnostic_upload_failed", { error });
+    throw error;
+  } finally {
+    if (report?.filePath) {
+      try { fs.unlinkSync(report.filePath); } catch (_cleanupError) {}
+    }
   }
 });
 
@@ -745,13 +859,30 @@ if (!gotTheLock) {
     mainWindow.focus();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     appendStartupLog("app_ready");
     process.env.SG_CONFIG_DIR = path.join(app.getPath("userData"), "config");
     process.env.SG_DATA_DIR = path.join(app.getPath("userData"), "data");
-    process.env.SG_BUNDLED_DEFAULT_CONFIG = path.join(process.resourcesPath, "config", "default.json");
+    process.env.SG_BUNDLED_DEFAULT_CONFIG = app.isPackaged
+      ? path.join(process.resourcesPath, "config", "default.json")
+      : path.join(__dirname, "build", "client-default.json");
     createWindow();
     registerShortcuts();
+    const createUpdateManager = loadUpdateManagerFactory();
+    updateManager = createUpdateManager({
+      appType: "client",
+      displayName: "ScreenGuard 客户端",
+      getMainWindow: () => mainWindow,
+      getUpdateConfig: async () => {
+        const runtimeConfig = await loadRuntimeConfig();
+        return {
+          ...runtimeConfig.updates,
+          apiBase: runtimeConfig.apiBase
+        };
+      },
+      log: appendStartupLog
+    });
+    await updateManager.start();
   });
 
   app.on("window-all-closed", () => {
@@ -778,5 +909,6 @@ if (!gotTheLock) {
       callLogoutSafely("will-quit").catch(() => {});
     }
     globalShortcut.unregisterAll();
+    updateManager?.stop();
   });
 }

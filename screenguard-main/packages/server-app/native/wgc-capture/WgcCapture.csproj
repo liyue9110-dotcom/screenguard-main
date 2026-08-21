@@ -10,7 +10,7 @@
     <AssemblyName>wgc-capture</AssemblyName>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <SelfContained>false</SelfContained>
+    <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
     <DebugType>embedded</DebugType>
   </PropertyGroup>

@@ -16,8 +16,9 @@
 # -------------------------------------------------------------------------
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$Title,
+    [string]$Title = '',
+
+    [long]$Hwnd = 0,
 
     [int]$Fps = 15,
 
@@ -27,7 +28,9 @@ param(
 
     [int]$StartupTimeoutMs = 30000,
 
-    [switch]$NoBmp = $true
+    [switch]$NoBmp = $true,
+
+    [int]$MaxFrames = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -141,7 +144,8 @@ public class ObsCap {
             return w > 0 && h > 0;
         }
 
-        if (GetWindowRect(hwnd, out RECT wr)) {
+        RECT wr;
+        if (GetWindowRect(hwnd, out wr)) {
             rect = wr;
             int w = rect.Right - rect.Left;
             int h = rect.Bottom - rect.Top;
@@ -226,16 +230,20 @@ $MAX_MINIMIZED_FRAMES = 300  # 5s @ 60fps scan before scaling back
 [Console]::Error.WriteLine("[track] Starting window capture for title='$Title' fps=$Fps")
 
 # Phase 1: wait for window
-$hwnd = [IntPtr]::Zero
+$hwnd = [IntPtr]$Hwnd
+$hasProvidedWindow = $hwnd -ne [IntPtr]::Zero -and [ObsCap]::IsWindow($hwnd)
+if (-not $hasProvidedWindow) { $hwnd = [IntPtr]::Zero }
 $deadline = (Get-Date).AddMilliseconds($StartupTimeoutMs)
 while ((Get-Date) -lt $deadline) {
+    if ($hwnd -ne [IntPtr]::Zero) { break }
+    if ([string]::IsNullOrWhiteSpace($Title)) { break }
     $hwnd = Find-BestWindow -targetTitle $Title
     if ($hwnd -ne [IntPtr]::Zero) { break }
     Start-Sleep -Milliseconds 500
 }
 
 if ($hwnd -eq [IntPtr]::Zero) {
-    [Console]::Error.WriteLine("[track] ERROR: window not found within ${StartupTimeoutMs}ms")
+    [Console]::Error.WriteLine("[track] ERROR: invalid hwnd=$Hwnd and no matching title within ${StartupTimeoutMs}ms")
     exit 2
 }
 
@@ -246,6 +254,7 @@ $restartAttempts = 0
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 :MAIN_LOOP while ($true) {
+    if ($MaxFrames -gt 0 -and $frameCount -ge $MaxFrames) { break }
     $frameStart = $sw.ElapsedMilliseconds
 
     # Check window still exists
@@ -296,6 +305,8 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $capW = $rect.Right - $rect.Left
     $capH = $rect.Bottom - $rect.Top
 
+    $srcBmp = $null
+    $outBmp = $null
     try {
         # Capture at native window size
         $srcBmp = New-Object System.Drawing.Bitmap(
@@ -323,21 +334,32 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
                 [Console]::Error.WriteLine("[track] PrintWindow failed at frame $frameCount (isMinimized=$isMinimized)")
             }
         } else {
-            # Scale to target size for consistent FFmpeg input
-            $outBmp = New-Object System.Drawing.Bitmap($Width, $Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-            $outG = [System.Drawing.Graphics]::FromImage($outBmp)
-            $outG.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $outG.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
-            $outG.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
-            $outG.Clear([System.Drawing.Color]::Black)
-            $outG.DrawImage($srcBmp, 0, 0, $Width, $Height)
-            $outG.Dispose()
-            $srcBmp.Dispose()
-
-            Write-FrameRawBgra -bmp $outBmp
+            if ($capW -eq $Width -and $capH -eq $Height) {
+                # Normal path: preserve native size and avoid an expensive
+                # per-frame resize. FFmpeg scales once in the encoder graph.
+                Write-FrameRawBgra -bmp $srcBmp
+                $srcBmp.Dispose()
+            } else {
+                # Window was resized after capture started. Keep the rawvideo
+                # dimensions stable, but use fast bilinear scaling so capture
+                # can still maintain real-time cadence.
+                $outBmp = New-Object System.Drawing.Bitmap($Width, $Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $outG = [System.Drawing.Graphics]::FromImage($outBmp)
+                $outG.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+                $outG.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighSpeed
+                $outG.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
+                $outG.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighSpeed
+                $outG.DrawImage($srcBmp, 0, 0, $Width, $Height)
+                $outG.Dispose()
+                $srcBmp.Dispose()
+                Write-FrameRawBgra -bmp $outBmp
+                $outBmp.Dispose()
+            }
             $frameCount++
         }
     } catch {
+        if ($null -ne $outBmp) { try { $outBmp.Dispose() } catch {} }
+        if ($null -ne $srcBmp) { try { $srcBmp.Dispose() } catch {} }
         [Console]::Error.WriteLine("[track] Frame error: $($_.Exception.Message)")
     }
 

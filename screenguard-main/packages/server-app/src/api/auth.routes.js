@@ -5,6 +5,7 @@ const { requireClientAuth } = require("../middleware/auth.middleware");
 const config = require("../utils/app-config");
 const asyncHandler = require("../utils/async-handler");
 const { getModuleLogger } = require("../utils/logger");
+const viewerLockService = require("../services/viewer-lock.service");
 
 const router = express.Router();
 const logger = getModuleLogger("auth");
@@ -90,7 +91,8 @@ router.post(
         customerId: req.user.customerId,
         licenseKey: req.user.licenseKey,
         clientIp: req.user.clientIp || normalizeIp(req.ip),
-        sessionId: req.user.sessionId
+        sessionId: req.user.sessionId,
+        deviceId: req.user.deviceId
       },
       config.get("auth.jwtSecret"),
       { expiresIn: config.get("auth.tokenExpiry") }
@@ -100,6 +102,11 @@ router.post(
     // the client missed its own heartbeat tick.
     if (req.user.sessionId) {
       licenseService.touchSession(req.user.sessionId).catch(() => {});
+      viewerLockService.touch({
+        sessionId: req.user.sessionId,
+        licenseId: req.user.licenseId,
+        deviceId: req.user.deviceId
+      });
     }
 
     logger.apiCall("POST", "/api/auth/refresh", 200, Date.now() - startedAt, { code: "OK" });
@@ -123,6 +130,11 @@ router.post(
       );
       return res.status(401).json(result);
     }
+    viewerLockService.touch({
+      sessionId: req.user.sessionId,
+      licenseId: req.user.licenseId,
+      deviceId: req.user.deviceId
+    });
     logger.apiCall(
       "POST",
       "/api/auth/heartbeat",
@@ -150,6 +162,11 @@ router.post(
       );
       return res.status(400).json(result);
     }
+    viewerLockService.release({
+      sessionId: req.user.sessionId,
+      licenseId: req.user.licenseId,
+      deviceId: req.user.deviceId
+    }, "auth-logout");
     logger.apiCall(
       "POST",
       "/api/auth/logout",

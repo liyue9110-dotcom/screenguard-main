@@ -26,6 +26,9 @@ function redactSensitiveText(input) {
   text = text.replace(/\bSG-\w{4}-\w{4}-\w{4}\b/gi, (m) => maskLicenseKey(m));
   text = text.replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "***REDACTED***");
   text = text.replace(/([?&]token=)[^&\s]+/gi, "$1***REDACTED***");
+  text = text.replace(/([?&]ingestKey=)[^&\s"']+/gi, "$1***REDACTED***");
+  text = text.replace(/(\b(?:ingestKey|adminKey|x-admin-key)\b\s*[:=]\s*["']?)([^\s,"']+)/gi, "$1***REDACTED***");
+  text = text.replace(/(\bauthorization\b\s*[:=]\s*["']?(?:Bearer\s+)?)([^\s,"']+)/gi, "$1***REDACTED***");
   text = text.replace(/(\busing\s+a?\s*password\s*(?:on\s+the\s+command\s+line\s+interface\s+can\s+be\s+insecure)?)/gi, "***REDACTED PASSWORD NOTICE***");
   text = text.replace(/(\busing\s+password\s*:\s*)(yes|no)\b/gi, "$1***REDACTED***");
   text = text.replace(/("?(?:secret|password|jwtSecret|adminSecret|database_password|dbPassword)"?\s*[:=]\s*")([^"]*)(")/gi, "$1***REDACTED***$3");
@@ -38,6 +41,9 @@ function hasSensitiveLeak(input) {
   const rules = [
     /\bSG-\w{4}-\w{4}-\w{4}\b/i,
     /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+    /[?&]ingestKey=(?!\*\*\*REDACTED\*\*\*)[^&\s"']+/i,
+    /\b(?:ingestKey|adminKey|x-admin-key)\b\s*[:=]\s*["']?(?!\*\*\*REDACTED\*\*\*)[^\s,"']+/i,
+    /\bauthorization\b\s*[:=]\s*["']?(?:Bearer\s+)?(?!\*\*\*REDACTED\*\*\*)[^\s,"']+/i,
     /"?(?:secret|password|jwtSecret|adminSecret|database_password|dbPassword)"?\s*[:=]\s*"(?!\*\*\*REDACTED\*\*\*)[^"]+"/i,
     /(?:secret|password|jwtSecret|adminSecret)\s*[:=]\s*(?!\*\*\*REDACTED\*\*\*)[^\r\n]+/i
   ];
@@ -172,8 +178,13 @@ function buildReadme(mode, policy) {
   ].join("\n");
 }
 
-function getSafeDiagnosticPath(timestamp) {
+function getSafeDiagnosticPath(timestamp, options = {}) {
   const filename = `ScreenGuard-Diagnostic-server-${timestamp}.zip`;
+  if (options.forUpload === true) {
+    const uploadDir = path.join(app.getPath("userData"), "diagnostic-upload");
+    fs.mkdirSync(uploadDir, { recursive: true });
+    return path.join(uploadDir, filename);
+  }
   const candidates = [
     app.getPath("desktop"),
     app.getPath("downloads"),
@@ -244,12 +255,13 @@ async function buildReportEntries(options) {
     runtimeState,
     includeAllLogs,
     onlyRecentTwoDays,
-    errorOnlyLogs
+    errorOnlyLogs,
+    includeDatabaseSnapshot = true
   } = options;
 
   const mode = app.isPackaged ? "packaged" : "development";
   const systemInfo = await collectSystemInfo();
-  const dbSnapshot = await collectDatabaseSnapshot();
+  const dbSnapshot = includeDatabaseSnapshot ? await collectDatabaseSnapshot() : null;
   const appInfo = {
     app_name: "ScreenGuard服务端",
     app_version: app.getVersion?.() || "2.0.0",
@@ -312,14 +324,16 @@ async function buildReportEntries(options) {
 
   const systemInfoText = JSON.stringify(systemInfo, null, 2);
   const appInfoText = redactSensitiveText(JSON.stringify(appInfo, null, 2));
-  const dbSnapshotText = redactSensitiveText(JSON.stringify(dbSnapshot, null, 2));
   ensureNoLeakOrThrow(systemInfoText, "system-info.json");
   ensureNoLeakOrThrow(appInfoText, "app-info.json");
-  ensureNoLeakOrThrow(dbSnapshotText, "database-snapshot.json");
 
   entries.push({ name: "diagnostic-report/system-info.json", content: systemInfoText });
   entries.push({ name: "diagnostic-report/app-info.json", content: appInfoText });
-  entries.push({ name: "diagnostic-report/database-snapshot.json", content: dbSnapshotText });
+  if (includeDatabaseSnapshot) {
+    const dbSnapshotText = redactSensitiveText(JSON.stringify(dbSnapshot, null, 2));
+    ensureNoLeakOrThrow(dbSnapshotText, "database-snapshot.json");
+    entries.push({ name: "diagnostic-report/database-snapshot.json", content: dbSnapshotText });
+  }
   entries.push({ name: "diagnostic-report/ffmpeg-status.txt", content: redactSensitiveText(getFfmpegStatus(runtimeState)) });
   if (omittedSensitiveLogs.length) {
     entries.push({
@@ -337,9 +351,9 @@ async function buildReportEntries(options) {
   return entries;
 }
 
-async function generateServerDiagnosticReport(runtimeState = {}) {
+async function generateServerDiagnosticReport(runtimeState = {}, options = {}) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const filePath = getSafeDiagnosticPath(timestamp);
+  const filePath = getSafeDiagnosticPath(timestamp, options);
 
   const plans = [
     { includeAllLogs: true, onlyRecentTwoDays: false, errorOnlyLogs: false, label: "all-logs" },
@@ -349,7 +363,11 @@ async function generateServerDiagnosticReport(runtimeState = {}) {
 
   let selectedPlan = plans[plans.length - 1];
   for (const plan of plans) {
-    const entries = await buildReportEntries({ runtimeState, ...plan });
+    const entries = await buildReportEntries({
+      runtimeState,
+      ...plan,
+      includeDatabaseSnapshot: options.forUpload !== true
+    });
     await createZipFile(filePath, entries);
     const size = fs.statSync(filePath).size;
     diagLogger.info("Diagnostic zip generated", { plan: plan.label, size });
@@ -371,5 +389,7 @@ async function generateServerDiagnosticReport(runtimeState = {}) {
 }
 
 module.exports = {
-  generateServerDiagnosticReport
+  generateServerDiagnosticReport,
+  redactSensitiveText,
+  hasSensitiveLeak
 };

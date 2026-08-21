@@ -103,7 +103,9 @@ class LicenseService {
       return { ok: false, code: "IP_NOT_ALLOWED", allowed_ip: license.allowed_ip };
     }
 
-    if (!isClientIpAllowed(normalizedIp)) {
+    const cloudAllowsLicensedClients = config.has("cloud.allowAuthenticatedViewers") &&
+      config.get("cloud.allowAuthenticatedViewers") === true;
+    if (!cloudAllowsLicensedClients && !isClientIpAllowed(normalizedIp)) {
       logger.warn("License login failed: client ip not in server target list", {
         licenseId: license.id,
         incomingIp: normalizedIp
@@ -238,7 +240,8 @@ class LicenseService {
         customerId: license.customer_id,
         licenseKey: license.license_key,
         clientIp: normalizedIp,
-        sessionId: session.id
+        sessionId: session.id,
+        deviceId
       },
       config.get("auth.jwtSecret"),
       { expiresIn: config.get("auth.tokenExpiry") }
@@ -284,6 +287,24 @@ class LicenseService {
     if (session.logout_time) return { ok: false, code: "SESSION_CLOSED" };
     await session.update({ last_heartbeat_at: nowIso() });
     return { ok: true };
+  }
+
+  async validateActiveSession(sessionId, licenseId) {
+    if (!sessionId || !licenseId) return { ok: false, code: "SESSION_NOT_FOUND" };
+    const session = await SessionLog.findOne({
+      where: {
+        id: sessionId,
+        license_id: licenseId,
+        logout_time: { [Op.is]: null }
+      }
+    });
+    if (!session) return { ok: false, code: "SESSION_CLOSED" };
+    const heartbeat = session.last_heartbeat_at || session.login_time;
+    const heartbeatMs = heartbeat ? new Date(heartbeat).getTime() : 0;
+    if (!heartbeatMs || heartbeatMs <= Date.now() - getHeartbeatTimeoutMs()) {
+      return { ok: false, code: "SESSION_STALE" };
+    }
+    return { ok: true, session };
   }
 
   async closeSession(sessionId) {

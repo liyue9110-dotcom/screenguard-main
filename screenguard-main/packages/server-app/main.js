@@ -81,12 +81,23 @@ const { app, BrowserWindow, ipcMain, desktopCapturer, screen } = require("electr
 const fs = require("fs");
 const path = require("path");
 const { generateServerDiagnosticReport } = require("./src/utils/diagnostic-report");
+const { uploadDiagnosticReport } = require("./src/services/diagnostic-upload.service");
 
 let runtime = null;
 let config = null;
 let startServerApp = null;
 let mainWindow = null;
 let startupError = null;
+let updateManager = null;
+let shutdownInFlight = false;
+let shutdownComplete = false;
+
+function loadUpdateManagerFactory() {
+  const modulePath = app.isPackaged
+    ? path.join(process.resourcesPath, "update", "update-manager.js")
+    : path.join(__dirname, "..", "update-common", "update-manager.js");
+  return require(modulePath).createUpdateManager;
+}
 
 function getLocalIpv4List() {
   const os = require("os");
@@ -135,7 +146,10 @@ function describeStartupError(error) {
     originalCode === "ECONNREFUSED" ||
     message.includes("ECONNREFUSED")
   ) {
-    return "数据库连接失败：请确认 MySQL/MariaDB 已启动，3306 端口可访问，并且 screenguard 数据库账号密码正确。";
+    return "数据库初始化失败，请导出诊断报告并联系技术支持。";
+  }
+  if (message.includes("SQLITE") || message.includes("sqlite")) {
+    return "内置数据库初始化失败，请确认当前用户对应用数据目录具有读写权限。";
   }
   return message;
 }
@@ -172,6 +186,93 @@ function readConfig(key, fallbackValue) {
     return val == null ? fallbackValue : val;
   } catch (_error) {
     return fallbackValue;
+  }
+}
+
+function getCloudEndpoints() {
+  const outputs = readConfig("streaming.outputs", []);
+  const remoteOutput = Array.isArray(outputs)
+    ? outputs.find((item) => item?.enabled !== false && item?.type === "rtmp" && item?.url)
+    : null;
+  let parsedRtmp = null;
+  try {
+    parsedRtmp = remoteOutput?.url ? new URL(remoteOutput.url) : null;
+  } catch (_error) {}
+
+  const publicHost = String(
+    readConfig("cloud.publicHost", parsedRtmp?.hostname || "") || ""
+  ).trim();
+  const apiPort = Number(readConfig("cloud.apiPort", 13000)) || 13000;
+  const rtmpPort = Number(readConfig("cloud.rtmpPort", parsedRtmp?.port || 11935)) || 11935;
+  const httpFlvPort = Number(readConfig("cloud.httpFlvPort", 18000)) || 18000;
+
+  if (!publicHost) {
+    return {
+      configured: false,
+      host: "",
+      apiBase: "",
+      rtmpEndpoint: "",
+      flvUrl: ""
+    };
+  }
+
+  return {
+    configured: true,
+    host: publicHost,
+    apiBase: `http://${publicHost}:${apiPort}`,
+    rtmpEndpoint: `rtmp://${publicHost}:${rtmpPort}/live/main`,
+    flvUrl: `http://${publicHost}:${httpFlvPort}/live/main.flv`
+  };
+}
+
+async function probeCloudStatus() {
+  const endpoints = getCloudEndpoints();
+  const checkedAt = new Date().toISOString();
+  if (!endpoints.configured) {
+    return {
+      ...endpoints,
+      reachable: false,
+      latencyMs: null,
+      stream: null,
+      checkedAt,
+      error: "CLOUD_ENDPOINT_NOT_CONFIGURED"
+    };
+  }
+
+  const timeoutMs = Math.max(1000, Number(readConfig("cloud.healthCheckTimeoutMs", 3000)) || 3000);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
+  try {
+    const response = await fetch(`${endpoints.apiBase}/api/health`, {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload?.ok !== true) {
+      throw new Error(`CLOUD_HEALTH_HTTP_${response.status}`);
+    }
+    return {
+      ...endpoints,
+      reachable: true,
+      latencyMs: Date.now() - startedAt,
+      version: payload.version || null,
+      stream: payload.stream && typeof payload.stream === "object" ? payload.stream : null,
+      checkedAt,
+      error: null
+    };
+  } catch (error) {
+    return {
+      ...endpoints,
+      reachable: false,
+      latencyMs: null,
+      stream: null,
+      checkedAt,
+      error: error?.name === "AbortError" ? "CLOUD_HEALTH_TIMEOUT" : (error?.message || String(error))
+    };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -243,6 +344,11 @@ function buildAppMenu() {
     {
       label: "工具",
       submenu: [
+        {
+          label: "检查软件更新",
+          click: () => updateManager?.check({ manual: true })
+        },
+        { type: "separator" },
         {
           label: "切换开发者工具",
           accelerator: "F12",
@@ -353,7 +459,7 @@ async function startEmbeddedServer() {
 }
 
 ipcMain.handle("sg:get-runtime", async () => ({
-  version: "2.0.0",
+  version: app.getVersion(),
   apiBase: `http://127.0.0.1:${readConfig("server.apiPort", 3000) || 3000}`,
   flvBase: `http://127.0.0.1:${readConfig("server.httpFlvPort", 8000) || 8000}`,
   localIps: getLocalIpv4List(),
@@ -366,6 +472,13 @@ ipcMain.handle("sg:get-runtime", async () => ({
   webrtcIceServers: readConfig("webrtc.iceServers", [{ urls: "stun:stun.l.google.com:19302" }]),
   startupError
 }));
+
+ipcMain.handle("sg:get-cloud-status", async () => probeCloudStatus());
+
+ipcMain.handle("sg:check-for-updates", async () => {
+  if (!updateManager) return { skipped: true, reason: "not_ready" };
+  return updateManager.check({ manual: true });
+});
 
 ipcMain.handle("sg:list-capture-sources", async (_event, kind) => {
   return listCaptureSources(kind);
@@ -388,6 +501,39 @@ ipcMain.handle("sg:export-diagnostic-report", async () => {
   } catch (error) {
     appendStartupLog("diagnostic_export_failed", { error });
     throw error;
+  }
+});
+
+ipcMain.handle("sg:upload-diagnostic-report", async () => {
+  const runtimeState = {
+    apiPort: readConfig("server.apiPort", 3000),
+    rtmpPort: readConfig("server.rtmpPort", 1935),
+    httpFlvPort: readConfig("server.httpFlvPort", 8000),
+    streamController: runtime?.streamController || null,
+    mediaRelay: runtime?.mediaRelay || null,
+    startupError
+  };
+  appendStartupLog("diagnostic_upload_requested");
+  let report = null;
+  try {
+    report = await generateServerDiagnosticReport(runtimeState, { forUpload: true });
+    const result = await uploadDiagnosticReport({
+      filePath: report.filePath,
+      strategy: report.strategy,
+      appVersion: app.getVersion()
+    });
+    appendStartupLog("diagnostic_upload_finished", {
+      reportId: result.reportId,
+      size: report.size
+    });
+    return { ...result, size: report.size, strategy: report.strategy };
+  } catch (error) {
+    appendStartupLog("diagnostic_upload_failed", { error });
+    throw error;
+  } finally {
+    if (report?.filePath) {
+      try { fs.unlinkSync(report.filePath); } catch (_cleanupError) {}
+    }
   }
 });
 
@@ -428,15 +574,52 @@ if (!gotTheLock) {
 
     createWindow();
     await startEmbeddedServer();
+    const createUpdateManager = loadUpdateManagerFactory();
+    updateManager = createUpdateManager({
+      appType: "server",
+      displayName: "ScreenGuard 服务端",
+      getMainWindow: () => mainWindow,
+      getUpdateConfig: async () => ({
+        enabled: readConfig("updates.enabled", true),
+        channel: readConfig("updates.channel", "stable"),
+        checkOnStartup: readConfig("updates.checkOnStartup", true),
+        startupDelayMs: readConfig("updates.startupDelayMs", 8000),
+        checkIntervalHours: readConfig("updates.checkIntervalHours", 6),
+        apiBase: getCloudEndpoints().apiBase
+      }),
+      prepareInstall: async () => {
+        const controller = runtime?.streamController;
+        const state = controller?.getRuntime?.().state || "stopped";
+        if (state !== "stopped") {
+          appendStartupLog("update_stopping_stream", { state });
+          controller?.stop?.();
+          const deadline = Date.now() + 5000;
+          while (Date.now() < deadline && controller?.getRuntime?.().state !== "stopped") {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        }
+        return true;
+      },
+      log: appendStartupLog
+    });
+    await updateManager.start();
   });
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
 
-  app.on("before-quit", async () => {
-    if (runtime && typeof runtime.close === "function") {
-      await runtime.close();
-    }
+  app.on("before-quit", (event) => {
+    if (shutdownComplete) return;
+    event.preventDefault();
+    if (shutdownInFlight) return;
+    shutdownInFlight = true;
+    updateManager?.stop();
+    Promise.resolve(runtime && typeof runtime.close === "function" ? runtime.close() : null)
+      .catch((error) => appendStartupLog("shutdown_failed", { error }))
+      .finally(() => {
+        shutdownComplete = true;
+        app.quit();
+      });
   });
 }

@@ -1,6 +1,6 @@
 {
   "name": "@screenguard/client-app",
-  "version": "2.0.0",
+  "version": "2.1.3",
   "private": true,
   "main": "main.js",
   "scripts": {
@@ -38,6 +38,10 @@
       "node_modules/systeminformation/lib/commands/**/*"
     ],
     "extraResources": [
+      {
+        "from": "../update-common/update-manager.js",
+        "to": "update/update-manager.js"
+      },
       {
         "from": "build/client-default.json",
         "to": "config/default.json"

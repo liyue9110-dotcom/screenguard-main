@@ -5,6 +5,13 @@ using System.Text;
 
 namespace WgcCapture;
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct SizeInt32
+{
+    public int Width;
+    public int Height;
+}
+
 /// <summary>
 /// 通过原生 COM 接口调用 Windows.Graphics.Capture API。
 /// 不依赖任何 WinRT 投影 / Windows SDK 元数据。
@@ -25,15 +32,16 @@ internal static class WinRtGuids
 
     // --- WGC 接口（从 Win10 SDK 头文件 windows.graphics.capture.interop.h 等）---
     public static readonly Guid IID_IDirect3DDevice = new("A37624AB-8D5F-4650-9D3E-9EAE3D9BC670");
-    public static readonly Guid IID_IDirect3DSurface = new("0BF4C146-39D7-44D5-992D-B4B2A6A8D2C0");
+    public static readonly Guid IID_IDirect3DSurface = new("0BF4A146-13C1-4694-BEE3-7ABF15EAF586");
     public static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     public static readonly Guid IID_IGraphicsCaptureItemInterop = new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
-    public static readonly Guid IID_IDirect3D11CaptureFrame = new("68B65687-C822-45BF-8251-41A61CF62D7E");
-    public static readonly Guid IID_IDirect3D11CaptureFramePool = new("95A23B6E-3BBA-4D5E-9005-1C76E5B2C0A4");
+    public static readonly Guid IID_IDirect3D11CaptureFrame = new("FA50C623-38DA-4B32-ACF3-FA9734AD800E");
+    public static readonly Guid IID_IDirect3D11CaptureFramePool = new("24EB6D22-1975-422E-82E7-780DBD8DDF24");
     public static readonly Guid IID_IDirect3D11CaptureFramePoolStatics = new("7784056A-67AA-4D53-AE54-1088D5A8CA21");
+    public static readonly Guid IID_IDirect3D11CaptureFramePoolStatics2 = new("589B103F-6BBC-5DF5-A991-02E28B3B66D5");
     public static readonly Guid IID_IGraphicsCaptureSession = new("814E42A9-F70F-4AD7-939B-FDDCC6EB880D");
     public static readonly Guid IID_IGraphicsCaptureSessionStatics = new("2224A540-5974-49AA-B232-0882536F4CB5");
-    public static readonly Guid IID_IDirect3DDxgiInterfaceAccess = new("A9B3D012-3DF2-4EE3-B8D1-8695D457D3C1");
+    public static readonly Guid IID_IDirect3DDxgiInterfaceAccess = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
     public static readonly Guid IID_ITypedEventHandler_Direct3D11CaptureFramePool_Object = new("9DE1C534-6AE1-11E0-84E1-18A905BCC53F");
 
     // --- 运行时类名 ---
@@ -194,7 +202,7 @@ internal interface IDirect3DDevice
 }
 
 [ComImport]
-[Guid("0BF4C146-39D7-44D5-992D-B4B2A6A8D2C0")]
+[Guid("0BF4A146-13C1-4694-BEE3-7ABF15EAF586")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IDirect3DSurface
 {
@@ -219,11 +227,11 @@ internal interface IGraphicsCaptureItem
     void GetIids(out uint iidCount, out IntPtr iids);
     void GetRuntimeClassName(out IntPtr className);
     void GetTrustLevel(out uint trustLevel);
-    // IClosable
-    void Close();
     // IGraphicsCaptureItem
     void get_DisplayName(out IntPtr displayName);
-    void get_Size(out uint width, out uint height);
+    void get_Size(out SizeInt32 size);
+    void add_Closed(IntPtr handler, out long token);
+    void remove_Closed(long token);
 }
 
 [ComImport]
@@ -238,7 +246,7 @@ internal interface IGraphicsCaptureItemInterop
 }
 
 [ComImport]
-[Guid("68B65687-C822-45BF-8251-41A61CF62D7E")]
+[Guid("FA50C623-38DA-4B32-ACF3-FA9734AD800E")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IDirect3D11CaptureFrame
 {
@@ -247,16 +255,14 @@ internal interface IDirect3D11CaptureFrame
     void GetIids(out uint iidCount, out IntPtr iids);
     void GetRuntimeClassName(out IntPtr className);
     void GetTrustLevel(out uint trustLevel);
-    // IClosable
-    void Close();
     // IDirect3D11CaptureFrame
     void get_Surface(out IntPtr surface);
     void get_SystemRelativeTime(out long time);
-    void get_ContentSize(out uint width, out uint height);
+    void get_ContentSize(out SizeInt32 size);
 }
 
 [ComImport]
-[Guid("95A23B6E-3BBA-4D5E-9005-1C76E5B2C0A4")]
+[Guid("24EB6D22-1975-422E-82E7-780DBD8DDF24")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IDirect3D11CaptureFramePool
 {
@@ -265,15 +271,12 @@ internal interface IDirect3D11CaptureFramePool
     void GetIids(out uint iidCount, out IntPtr iids);
     void GetRuntimeClassName(out IntPtr className);
     void GetTrustLevel(out uint trustLevel);
-    // IClosable
-    void Close();
     // IDirect3D11CaptureFramePool
     void Recreate(
         IntPtr device,
         int pixelFormat,
         int numberOfBuffers,
-        uint width,
-        uint height);
+        SizeInt32 size);
     void TryGetNextFrame(out IntPtr frame);
     void add_FrameArrived(IntPtr handler, out long token);
     void remove_FrameArrived(long token);
@@ -296,15 +299,23 @@ internal interface IDirect3D11CaptureFramePoolStatics
         IntPtr device,
         int pixelFormat,
         int numberOfBuffers,
-        uint width,
-        uint height,
+        SizeInt32 size,
         out IntPtr result);
+}
+
+[ComImport]
+[Guid("589B103F-6BBC-5DF5-A991-02E28B3B66D5")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IDirect3D11CaptureFramePoolStatics2
+{
+    void GetIids(out uint iidCount, out IntPtr iids);
+    void GetRuntimeClassName(out IntPtr className);
+    void GetTrustLevel(out uint trustLevel);
     void CreateFreeThreaded(
         IntPtr device,
         int pixelFormat,
         int numberOfBuffers,
-        uint width,
-        uint height,
+        SizeInt32 size,
         out IntPtr result);
 }
 
@@ -318,16 +329,12 @@ internal interface IGraphicsCaptureSession
     void GetIids(out uint iidCount, out IntPtr iids);
     void GetRuntimeClassName(out IntPtr className);
     void GetTrustLevel(out uint trustLevel);
-    // IClosable
-    void Close();
     // IGraphicsCaptureSession
     void StartCapture();
-    void get_IsCursorCaptureEnabled(out bool value);
-    void put_IsCursorCaptureEnabled(bool value);
 }
 
 [ComImport]
-[Guid("A9B3D012-3DF2-4EE3-B8D1-8695D457D3C1")]
+[Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IDirect3DDxgiInterfaceAccess
 {
@@ -349,6 +356,78 @@ internal interface ITypedEventHandler
 /// </summary>
 internal static class WinRt
 {
+    private static unsafe int CallGetObjectProperty(IntPtr objectPtr, int vtableSlot, out IntPtr value)
+    {
+        IntPtr vtable = Marshal.ReadIntPtr(objectPtr);
+        IntPtr method = Marshal.ReadIntPtr(vtable, vtableSlot * IntPtr.Size);
+        var call = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)method;
+        IntPtr result = IntPtr.Zero;
+        int hr = call(objectPtr, &result);
+        value = result;
+        return hr;
+    }
+
+    private static unsafe int CallGetInterface(IntPtr objectPtr, ref Guid iid, out IntPtr value)
+    {
+        IntPtr vtable = Marshal.ReadIntPtr(objectPtr);
+        IntPtr method = Marshal.ReadIntPtr(vtable, 3 * IntPtr.Size);
+        var call = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr*, int>)method;
+        IntPtr result = IntPtr.Zero;
+        fixed (Guid* iidPtr = &iid)
+        {
+            int hr = call(objectPtr, iidPtr, &result);
+            value = result;
+            return hr;
+        }
+    }
+
+    public static IntPtr QueryInterface(IntPtr objectPtr, Guid iid, string interfaceName)
+    {
+        int hr = Marshal.QueryInterface(objectPtr, ref iid, out IntPtr result);
+        if (hr < 0 || result == IntPtr.Zero)
+        {
+            throw new InvalidCastException($"{interfaceName} QueryInterface failed hr=0x{hr:X8}");
+        }
+        return result;
+    }
+
+    public static IntPtr GetDirect3D11CaptureFrameSurface(IntPtr framePtr)
+    {
+        IntPtr frameInterfacePtr = QueryInterface(
+            framePtr,
+            WinRtGuids.IID_IDirect3D11CaptureFrame,
+            nameof(IDirect3D11CaptureFrame));
+        try
+        {
+            // IUnknown (3) + IInspectable (3), then IDirect3D11CaptureFrame::get_Surface.
+            int hr = CallGetObjectProperty(frameInterfacePtr, 6, out IntPtr surfacePtr);
+            if (hr < 0) throw Marshal.GetExceptionForHR(hr)!;
+            return surfacePtr;
+        }
+        finally
+        {
+            Marshal.Release(frameInterfacePtr);
+        }
+    }
+
+
+    public static void Close(IntPtr objectPtr)
+    {
+        if (objectPtr == IntPtr.Zero) return;
+        Guid closableIid = WinRtGuids.IID_IClosable;
+        int hr = Marshal.QueryInterface(objectPtr, ref closableIid, out IntPtr closablePtr);
+        if (hr < 0 || closablePtr == IntPtr.Zero) return;
+        try
+        {
+            var closable = (IClosable)Marshal.GetObjectForIUnknown(closablePtr);
+            closable.Close();
+        }
+        finally
+        {
+            Marshal.Release(closablePtr);
+        }
+    }
+
     public static int Initialize()
     {
         // RO_INIT_MULTITHREADED = 1
@@ -396,11 +475,30 @@ internal static class WinRt
         IntPtr factoryPtr = GetActivationFactory(WinRtGuids.RuntimeClass_Direct3D11CaptureFramePool, ref factoryIid);
         try
         {
-            var statics = (IDirect3D11CaptureFramePoolStatics)Marshal.GetObjectForIUnknown(factoryPtr);
-            statics.Create(winrtDevice, pixelFormat, bufferCount, width, height, out IntPtr poolPtr);
+            Guid statics2Iid = WinRtGuids.IID_IDirect3D11CaptureFramePoolStatics2;
+            int hr = Marshal.QueryInterface(factoryPtr, ref statics2Iid, out IntPtr statics2Ptr);
+            if (hr < 0 || statics2Ptr == IntPtr.Zero)
+            {
+                throw new InvalidOperationException($"IDirect3D11CaptureFramePoolStatics2 unavailable hr=0x{hr:X8}");
+            }
+            IntPtr poolPtr;
+            try
+            {
+                var statics2 = (IDirect3D11CaptureFramePoolStatics2)Marshal.GetObjectForIUnknown(statics2Ptr);
+                statics2.CreateFreeThreaded(
+                    winrtDevice,
+                    pixelFormat,
+                    bufferCount,
+                    new SizeInt32 { Width = checked((int)width), Height = checked((int)height) },
+                    out poolPtr);
+            }
+            finally
+            {
+                Marshal.Release(statics2Ptr);
+            }
             if (poolPtr == IntPtr.Zero)
             {
-                throw new InvalidOperationException("IDirect3D11CaptureFramePoolStatics::Create 返回 null");
+                throw new InvalidOperationException("IDirect3D11CaptureFramePoolStatics2::CreateFreeThreaded returned null");
             }
             return poolPtr;
         }
@@ -412,14 +510,30 @@ internal static class WinRt
 
     public static IntPtr CreateDxgiSurfaceFromDirect3DSurface(IntPtr direct3DSurfacePtr)
     {
+        Guid surfaceWinRtIid = WinRtGuids.IID_IDirect3DSurface;
+        int surfaceHr = Marshal.QueryInterface(direct3DSurfacePtr, ref surfaceWinRtIid, out IntPtr canonicalSurfacePtr);
+        if (surfaceHr < 0 || canonicalSurfacePtr == IntPtr.Zero)
+        {
+            Console.Error.WriteLine($"[wgc] QueryInterface(IDirect3DSurface) hr=0x{surfaceHr:X8}");
+            return IntPtr.Zero;
+        }
         Guid accessIid = WinRtGuids.IID_IDirect3DDxgiInterfaceAccess;
-        int hr = Marshal.QueryInterface(direct3DSurfacePtr, ref accessIid, out IntPtr accessPtr);
-        if (hr < 0) throw Marshal.GetExceptionForHR(hr)!;
+        int hr = Marshal.QueryInterface(canonicalSurfacePtr, ref accessIid, out IntPtr accessPtr);
+        if (hr < 0)
+        {
+            Console.Error.WriteLine($"[wgc] QueryInterface(IDirect3DDxgiInterfaceAccess) hr=0x{hr:X8} surface=0x{direct3DSurfacePtr.ToInt64():X}");
+            Marshal.Release(canonicalSurfacePtr);
+            return IntPtr.Zero;
+        }
         try
         {
-            var access = (IDirect3DDxgiInterfaceAccess)Marshal.GetObjectForIUnknown(accessPtr);
-            Guid surfaceIid = WinRtGuids.IID_IUnknown;
-            access.GetInterface(ref surfaceIid, out IntPtr pDxgiSurface);
+            Guid surfaceIid = WinRtGuids.IID_ID3D11Texture2D;
+            int getHr = CallGetInterface(accessPtr, ref surfaceIid, out IntPtr pDxgiSurface);
+            if (getHr < 0)
+            {
+                Console.Error.WriteLine($"[wgc] GetInterface(ID3D11Texture2D) hr=0x{getHr:X8}");
+                return IntPtr.Zero;
+            }
             if (pDxgiSurface == IntPtr.Zero)
             {
                 throw new InvalidOperationException("IDirect3DDxgiInterfaceAccess::GetInterface 返回 null");
@@ -429,6 +543,7 @@ internal static class WinRt
         finally
         {
             Marshal.Release(accessPtr);
+            Marshal.Release(canonicalSurfacePtr);
         }
     }
 }

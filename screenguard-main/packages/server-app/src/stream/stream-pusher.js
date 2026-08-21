@@ -15,7 +15,6 @@ const {
   detectFullGpuInfo
 } = require('./gpu-detector');
 const RecordingService = require('./recording-service');
-const WindowTrackCapture = require('./window-track-capture');
 
 const logger = getModuleLogger('stream-pusher');
 
@@ -67,6 +66,14 @@ function resolveTrackCaptureScript() {
   if (process.resourcesPath) {
     const candidate = path.join(process.resourcesPath, 'scripts', 'capture-window-track.ps1');
     if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function nextContentCaptureBackend(currentBackend) {
+  if (currentBackend === 'wgc' && resolveTrackCaptureScript()) return 'windowtrack';
+  if ((currentBackend === 'wgc' || currentBackend === 'windowtrack') && resolveCaptureScript()) {
+    return 'printwindow';
   }
   return null;
 }
@@ -176,13 +183,6 @@ function normalizeWindowTitle(title = '') {
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
-}
-
-function safePowerShellTitle(title = '') {
-  // Truncate to 120 chars and escape single quotes for PS -Command
-  return normalizeWindowTitle(title)
-    .slice(0, 120)
-    .replace(/'/g, "''");
 }
 
 function buildWindowTitleCandidates(sourceName = '', sourceTitleCandidates = []) {
@@ -554,6 +554,11 @@ class StreamPusher {
     this.trackCapture = null;
     this.trackRectChanged = false;
     this.lastTrackRect = null;
+    this.runId = 0;
+    this.captureFallbackPendingRunId = null;
+    this.captureStartupTimer = null;
+    this.ffmpegStartupTimer = null;
+    this.startupFailureRunId = null;
     // -------------------------------------------------------------------------
     // Transient-error auto-reconnect (Plan A)
     // -------------------------------------------------------------------------
@@ -587,7 +592,71 @@ class StreamPusher {
     if (typeof this.onState === 'function') this.onState({ state, ...extra });
   }
 
-  _buildArgs({ captureMode, sourceId, sourceName, sourceTitleCandidates, sourceTitleCandidateIndex, sourceCaptureStrategy, captureBackend: requestedCaptureBackend, region, fps, bitrate, resolution, token }) {
+  _clearCaptureStartupTimer() {
+    if (!this.captureStartupTimer) return;
+    clearTimeout(this.captureStartupTimer);
+    this.captureStartupTimer = null;
+  }
+
+  _clearFfmpegStartupTimer() {
+    if (!this.ffmpegStartupTimer) return;
+    clearTimeout(this.ffmpegStartupTimer);
+    this.ffmpegStartupTimer = null;
+  }
+
+  _scheduleCaptureFallback(runId, captureBackend, reason) {
+    if (
+      runId !== this.runId ||
+      this.stopping ||
+      this.captureFallbackPendingRunId === runId
+    ) {
+      return false;
+    }
+
+    const nextBackend = nextContentCaptureBackend(captureBackend);
+    if (!nextBackend) {
+      this._clearCaptureStartupTimer();
+      logger.error(`${captureBackend} capture failed; no safe content-capture fallback`, {
+        captureBackend,
+        reason
+      });
+      this._emitState('error', {
+        message: `${captureBackend} 窗口内容捕获失败，且没有可用的备用窗口捕获方式。${reason}`
+      });
+      return false;
+    }
+
+    this._clearCaptureStartupTimer();
+    this._clearFfmpegStartupTimer();
+    this.captureFallbackPendingRunId = runId;
+    if (captureBackend === 'wgc') this.autoDowngradedWgc = true;
+
+    logger.warn(`${captureBackend} capture produced no usable frames; auto-downgrading`, {
+      from: captureBackend,
+      to: nextBackend,
+      reason,
+      runId
+    });
+    this._emitState('reconnecting', {
+      retry: 0,
+      message: `${captureBackend} 未能获取窗口画面，正在切换到 ${nextBackend}`
+    });
+
+    if (this.captureChild && !this.captureChild.killed) {
+      try { this.captureChild.kill('SIGTERM'); } catch (_) {}
+    }
+    if (this.child && !this.child.killed) {
+      try { this.child.kill('SIGTERM'); } catch (_) {}
+    }
+
+    this.retryTimer = setTimeout(() => this.start({
+      ...(this.lastPayload || {}),
+      captureBackend: nextBackend
+    }, { isRetry: true }), 500);
+    return true;
+  }
+
+  _buildArgs({ captureMode, sourceId, sourceName, sourceTitleCandidates, sourceTitleCandidateIndex, sourceCaptureStrategy, captureBackend: requestedCaptureBackend, captureInputWidth, captureInputHeight, region, fps, bitrate, resolution, token, streamingOutputs }) {
     const [w, h] = String(resolution || config.get('capture.defaultResolution')).split('x').map(Number);
     const useFps = Number(fps || config.get('capture.defaultFps'));
     const useBitrate = Number(bitrate || config.get('capture.defaultBitrate'));
@@ -634,112 +703,130 @@ class StreamPusher {
     let captureBackend = 'gdigrab';
     if (isWindows) {
       const wantsWindowCapture = (captureMode === 'app' || captureMode === 'window');
-      const requestedBackendRaw = String(
+      let requestedBackendRaw = String(
         requestedCaptureBackend ||
         this.lastPayload?.captureBackend ||
         ''
       ).toLowerCase();
+      // The customer's AMD driver repeatedly removes the D3D11 device as
+      // soon as WGC maps the first frame (DXGI_ERROR_DEVICE_REMOVED). For
+      // ordinary business/CCTV windows PrintWindow is the stable content
+      // capture path and does not depend on that GPU device. Prefer it on
+      // AMD in auto mode; explicit backend selections are still honoured.
+      if (wantsWindowCapture && !requestedBackendRaw && gpuType === 'amd') {
+        requestedBackendRaw = 'printwindow';
+        logger.info('AMD GPU detected; selecting PrintWindow compatibility backend', {
+          sourceName,
+          gpuType
+        });
+      }
+      // gdigrab captures pixels from the desktop compositor. Even its
+      // `title=` mode is only a desktop crop, so occluders are captured and
+      // a title lookup failure can pin the stream to stale coordinates.
+      // That behaviour is never valid for application capture.
+      if (wantsWindowCapture && requestedBackendRaw === 'gdigrab') {
+        logger.warn('Ignoring gdigrab for application capture; using content capture instead', {
+          requestedBackend: requestedBackendRaw,
+          sourceName
+        });
+        requestedBackendRaw = 'windowtrack';
+      }
       const skipWgc = requestedBackendRaw === 'gdigrab' || requestedBackendRaw === 'printwindow' || requestedBackendRaw === 'windowtrack';
       const skipPrintWindow = requestedBackendRaw === 'wgc' || requestedBackendRaw === 'gdigrab' || requestedBackendRaw === 'windowtrack';
       const skipWindowTrack = requestedBackendRaw === 'wgc' || requestedBackendRaw === 'gdigrab' || requestedBackendRaw === 'printwindow';
-      const wgcExePath = wantsWindowCapture && !skipWgc ? resolveWgcCaptureExe() : null;
+      // WGC captures the compositor surface, so Chromium video remains
+      // available even when another maximized window fully covers it.
+      const wgcExePath = wantsWindowCapture && !skipWgc
+        ? resolveWgcCaptureExe()
+        : null;
       const printWindowScript = wantsWindowCapture && !wgcExePath && !skipPrintWindow ? resolveCaptureScript() : null;
       const printWindowAvailable = !!printWindowScript;
       const trackScriptAvailable = wantsWindowCapture && !wgcExePath && !skipWindowTrack
         ? !!resolveTrackCaptureScript() : false;
       const targetTitle = windowRegion?.title || normalizedTitle;
+      const targetHwnd = Number(windowRegion?.hwnd || parseElectronWindowHandle(sourceId) || 0);
+      const trackInputWidth = Math.max(16, Math.floor(Number(captureInputWidth || windowRegion?.width || w)));
+      const trackInputHeight = Math.max(16, Math.floor(Number(captureInputHeight || windowRegion?.height || h)));
 
       if (wgcExePath) {
         useWgc = true;
         captureBackend = 'wgc';
         captureCmd = wgcExePath;
-        const useRawFormat = useHwaccel && !this.hwEncoderFailed && gpuType !== 'none';
         captureArgs = [
-          '--wait-title', targetTitle,
-          '--wait-timeout', '10000',
+          ...(targetHwnd > 0
+            ? ['--hwnd', String(targetHwnd)]
+            : ['--wait-title', targetTitle, '--wait-timeout', '10000']),
           '--fps', String(useFps),
           '--width', String(w),
           '--height', String(h),
-          '--format', useRawFormat ? 'raw' : 'bmp'
+          // WGC raw frames use the window's native dimensions, while FFmpeg's
+          // rawvideo input requires one fixed size. BMP carries dimensions per
+          // frame and is safely scaled by the existing encoder output options.
+          '--format', 'bmp'
         ];
         captureTitleForLog = targetTitle;
-        if (useRawFormat) {
-          inputArgs.push('-f', 'rawvideo', '-pixel_format', 'bgra',
-            '-video_size', `${w}x${h}`, '-framerate', String(useFps), '-i', 'pipe:0');
-        } else {
-          inputArgs.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
-        }
+        inputArgs.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
       } else if (trackScriptAvailable) {
         // OBS-style window tracking capture (P6)
-        // Uses the proven capture-window.ps1 PowerScript which already handles:
+        // Uses capture-window-track.ps1, which already handles:
         // - minimized windows (WINDOWPLACEMENT)
         // - moving windows (polling title every frame)
         // - occluded windows (PrintWindow PW_RENDERFULLCONTENT)
         useWgc = false;
         usePrintWindow = true;
-        captureBackend = 'printwindow';
+        captureBackend = 'windowtrack';
         captureCmd = 'powershell.exe';
-        const trackScript = resolveCaptureScript();
+        const trackScript = resolveTrackCaptureScript();
         captureArgs = [
           '-NoProfile',
+          '-NonInteractive',
           '-ExecutionPolicy', 'Bypass',
-          '-Command', `& '${trackScript.replace(/'/g, "''")}' -Title '${safePowerShellTitle(targetTitle)}' -Fps ${useFps} -Width ${w} -Height ${h}`
+          '-File', trackScript,
+          '-Title', targetTitle,
+          '-Hwnd', String(targetHwnd),
+          '-Fps', String(useFps),
+          '-Width', String(trackInputWidth),
+          '-Height', String(trackInputHeight)
         ];
         captureTitleForLog = targetTitle;
-        inputArgs.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
+        inputArgs.push('-f', 'rawvideo', '-pixel_format', 'bgra',
+          '-video_size', `${trackInputWidth}x${trackInputHeight}`, '-framerate', String(useFps),
+          '-use_wallclock_as_timestamps', '1', '-i', 'pipe:0');
       } else if (printWindowAvailable) {
         usePrintWindow = true;
         captureBackend = 'printwindow';
         captureCmd = 'powershell.exe';
         captureArgs = [
           '-NoProfile',
+          '-NonInteractive',
           '-ExecutionPolicy', 'Bypass',
-          '-Command', `& '${printWindowScript.replace(/'/g, "''")}' -Title '${safePowerShellTitle(targetTitle)}' -Fps ${useFps} -Width ${w} -Height ${h}`
+          '-File', printWindowScript,
+          '-Title', targetTitle,
+          '-Hwnd', String(targetHwnd),
+          '-Fps', String(useFps),
+          '-Width', String(w),
+          '-Height', String(h)
         ];
         captureTitleForLog = targetTitle;
         inputArgs.push('-f', 'image2pipe', '-framerate', String(useFps), '-i', 'pipe:0');
       } else {
-        inputArgs.push('-f', 'gdigrab', '-draw_mouse', '1', '-framerate', String(useFps));
         if (wantsWindowCapture) {
-          if (useWindowRegionFallback) {
-            // Clamp window region to valid desktop bounds. Window borders
-            // (shadow/frame) can make the rect slightly larger than the
-            // actual desktop (e.g. 1928x1058 on a 1920x1080 screen).
-            // gdigrab rejects any area exceeding the desktop bounds.
-            const rawX = Math.floor(windowRegion.x || 0);
-            const rawY = Math.floor(windowRegion.y || 0);
-            const rawW = Math.floor(windowRegion.width || 1920);
-            const rawH = Math.floor(windowRegion.height || 1080);
-            const cx = Math.max(0, rawX);
-            const cy = Math.max(0, rawY);
-            // Cap right/bottom edges. Window shadow/frame can make the rect
-            // slightly larger than the desktop (1928 vs 1920). gdigrab rejects
-            // any area exceeding desktop bounds, so trim to common resolutions.
-            const safeW = rawW > 2000 ? 1920 : Math.min(rawW, 1920);
-            const safeH = rawH > 1200 ? 1080 : Math.min(rawH, 1080);
-            inputArgs.push(
-              '-offset_x', String(cx),
-              '-offset_y', String(cy),
-              '-video_size', `${safeW}x${safeH}`,
-              '-i', 'desktop'
-            );
-          } else if (windowRegion?.title) {
-            inputArgs.push('-i', `title=${windowRegion.title}`);
-          } else {
-            inputArgs.push('-i', `title=${normalizedTitle}`);
-          }
-        } else {
-          if (captureMode === 'region') {
-            const cx = Math.max(0, Math.floor(normalizedRegion.x || 0));
-            const cy = Math.max(0, Math.floor(normalizedRegion.y || 0));
-            inputArgs.push(
-              '-offset_x', String(cx),
-              '-offset_y', String(cy),
-              '-video_size', `${normalizedRegion.width}x${normalizedRegion.height}`
-            );
-          }
-          inputArgs.push('-i', 'desktop');
+          throw new Error(
+            '应用窗口内容捕获组件不可用（WGC/窗口追踪/PrintWindow 均不可用）。' +
+            '为避免泄露桌面或推送错误位置，已拒绝降级为桌面区域捕获。'
+          );
         }
+        inputArgs.push('-f', 'gdigrab', '-draw_mouse', '1', '-framerate', String(useFps));
+        if (captureMode === 'region') {
+          const cx = Math.max(0, Math.floor(normalizedRegion.x || 0));
+          const cy = Math.max(0, Math.floor(normalizedRegion.y || 0));
+          inputArgs.push(
+            '-offset_x', String(cx),
+            '-offset_y', String(cy),
+            '-video_size', `${normalizedRegion.width}x${normalizedRegion.height}`
+          );
+        }
+        inputArgs.push('-i', 'desktop');
       }
     } else {
       inputArgs.push('-re', '-f', 'lavfi', '-i', `testsrc2=size=${w}x${h}:rate=${useFps}`);
@@ -758,7 +845,11 @@ class StreamPusher {
     args.push(...inputArgs);
 
     // --- Overlay / watermark (P5) ---
-    const streamingConfig = config.has('streaming') ? config.get('streaming') : {};
+    const configuredStreaming = config.has('streaming') ? config.get('streaming') : {};
+    const streamingConfig = {
+      ...configuredStreaming,
+      outputs: Array.isArray(streamingOutputs) ? streamingOutputs : configuredStreaming.outputs
+    };
     const overlayConfig = streamingConfig.overlay || { enabled: false };
     if (overlayConfig.enabled && (overlayConfig.timestamp || overlayConfig.title || overlayConfig.watermarkImage)) {
       if (overlayConfig.timestamp && !overlayConfig.watermarkImage) {
@@ -782,6 +873,14 @@ class StreamPusher {
     // --- Encoder args (P1) ---
     const encoderArgs = buildEncoderArgs(encoder, useFps, useBitrate, w, h);
     args.push(...encoderArgs);
+    if (captureBackend === 'windowtrack') {
+      // Keep the outgoing FLV clock real-time even when PrintWindow produces
+      // an occasional slow frame. FFmpeg duplicates the latest frame instead
+      // of letting the client consume the stream faster than it is produced.
+      // The bundled FFmpeg predates -fps_mode; -vsync cfr is the compatible
+      // equivalent and keeps the raw window capture at the requested rate.
+      args.push('-vsync', 'cfr', '-r', String(useFps));
+    }
 
     // --- Output targets (P3 + P4) ---
     const outputs = (streamingConfig.outputs || []).filter(o => o.enabled !== false);
@@ -819,6 +918,11 @@ class StreamPusher {
           if (output.type === 'local') {
             teeParts.push(`[f=flv]rtmp://127.0.0.1:${config.get('server.rtmpPort')}/live/main?token=${encodeURIComponent(token)}`);
           } else if (output.type === 'rtmp') {
+            // Do not hide a failed cloud output. If the cloud watchdog closes
+            // an idle/frozen publisher, FFmpeg must exit so the transient
+            // recovery path restarts both window capture and cloud ingest.
+            // With onfail=ignore FFmpeg kept the local branch alive forever
+            // but never re-opened the cloud RTMP connection.
             teeParts.push(`[f=flv]${output.url}`);
           } else if (output.type === 'srt') {
             teeParts.push(`[f=mpegts]${output.url}`);
@@ -828,7 +932,20 @@ class StreamPusher {
           const recPath = this.recordingService.generateFileName();
           teeParts.push(`[f=segment:segment_time=${streamingConfig.recordingSegmentTime || 600}:segment_format=mp4:reset_timestamps=1]${recPath.replace(/\.\w+$/, '_%03d.mp4')}`);
         }
-        args.push('-f', 'tee', teeParts.join('|'));
+        // The tee muxer itself has no concrete container flags, so FFmpeg
+        // does not automatically set AV_CODEC_FLAG_GLOBAL_HEADER from its
+        // FLV slave outputs. Without this, libx264 emits Annex-B start codes
+        // and the FLV sequence header contains only the 5-byte AVC wrapper
+        // (no AVCDecoderConfigurationRecord). FFmpeg can conceal that defect
+        // while flv.js correctly rejects every NALU as malformed, leaving the
+        // browser at readyState=0/buffered=empty. Force encoder extradata and
+        // length-prefixed AVC before writing any tee output.
+        args.push('-flags', '+global_header');
+        // The tee muxer does not perform FFmpeg's automatic stream selection.
+        // Explicitly map the captured video or FFmpeg exits immediately with
+        // "Output file #0 does not contain any stream" before opening either
+        // the local or cloud RTMP destination.
+        args.push('-map', '0:v:0', '-f', 'tee', teeParts.join('|'));
       }
     }
 
@@ -905,6 +1022,8 @@ class StreamPusher {
   }
 
   start(payload = {}, options = {}) {
+    this._clearCaptureStartupTimer();
+    this._clearFfmpegStartupTimer();
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
@@ -944,13 +1063,18 @@ class StreamPusher {
       ...payload,
       sourceTitleCandidates: titleCandidates,
       sourceTitleCandidateIndex: titleCandidateIndex,
-      sourceCaptureStrategy: candidatePayload.sourceCaptureStrategy
+      sourceCaptureStrategy: candidatePayload.sourceCaptureStrategy,
+      captureInputWidth: payload.captureInputWidth || windowRegion?.width || undefined,
+      captureInputHeight: payload.captureInputHeight || windowRegion?.height || undefined
     };
     if (!options.isRetry) {
       this.autoDowngraded = false;
     }
 
     if (this.child) this.stop();
+    const runId = ++this.runId;
+    this.captureFallbackPendingRunId = null;
+    this.stopping = false;
 
     const ffmpegBin = this._resolveFfmpegBin();
     const safeArgs = args.map((arg) => String(arg).replace(/token=[^&\s]+/gi, 'token=***'));
@@ -1004,6 +1128,18 @@ class StreamPusher {
         if (this.stderrTail.length > 40) this.stderrTail.shift();
         this.lastErrorLine = `[${captureBackend}] ${line.slice(0, 400)}`;
 
+        // WGC may keep running after the Direct3D device has been removed,
+        // leaving FFmpeg blocked on pipe:0 forever.  Treat the device-loss
+        // line as a capture failure immediately instead of showing a false
+        // "streaming" state until the operator stops it manually.
+        if (
+          captureBackend === 'wgc' &&
+          /DXGI_ERROR_DEVICE_(?:REMOVED|RESET)|DeviceRemoved|Map\s+.*(?:failed|失败)/i.test(line)
+        ) {
+          this._scheduleCaptureFallback(runId, captureBackend, line.slice(0, 240));
+          return;
+        }
+
         // --- WindowTrack: detect position changes for auto-adjust (P6) ---
         if (captureBackend === 'windowtrack') {
           const rectMatch = /\[track\]\s*rect_change\s+x=(-?\d+)\s+y=(-?\d+)\s+w=(\d+)\s+h=(\d+)/i.exec(line);
@@ -1021,10 +1157,10 @@ class StreamPusher {
               this.lastTrackRect.height !== newRect.height;
 
             if (hasChanged) {
+              const oldRect = this.lastTrackRect;
               this.lastTrackRect = newRect;
-              this.trackRectChanged = true;
-              logger.info('WindowTrack detected position change, will restart FFmpeg', {
-                oldRect: this.lastTrackRect,
+              logger.info('WindowTrack position updated; capture remains attached to HWND', {
+                oldRect,
                 newRect
               });
             }
@@ -1036,6 +1172,24 @@ class StreamPusher {
         this._emitState('error', { message: `窗口捕获进程启动失败 (${captureBackend}): ${error.message}` });
       });
       this.captureChild.on('exit', (code, signal) => {
+        if (runId !== this.runId) return;
+        this._clearCaptureStartupTimer();
+        if (this.captureFallbackPendingRunId === runId) {
+          logger.streamEvent('capture-exit', {
+            code: code ?? 0,
+            signal,
+            backend: captureBackend,
+            expected: true,
+            reason: 'capture-backend-fallback'
+          });
+          this.captureChild = null;
+          return;
+        }
+        if (this.stopping || signal === 'SIGTERM') {
+          logger.streamEvent('capture-exit', { code: code ?? 0, signal, backend: captureBackend, expected: true });
+          this.captureChild = null;
+          return;
+        }
         // Surface non-zero capture-exit codes loudly. When the WGC / PW
         // child dies immediately (code != 0 and no frames ever produced)
         // ffmpeg will follow with "End of file" on pipe:0; this line is
@@ -1062,10 +1216,18 @@ class StreamPusher {
 
           if (isWgcCrash) {
             this.autoDowngradedWgc = true;
+            this.captureFallbackPendingRunId = runId;
             if (this.child && !this.child.killed) {
               try { this.child.kill('SIGTERM'); } catch (_) {}
             }
-            const nextBackend = resolveCaptureScript() ? 'printwindow' : 'gdigrab';
+            const nextBackend = nextContentCaptureBackend('wgc');
+            if (!nextBackend) {
+              this._emitState('error', {
+                message: 'WGC 捕获失败，且没有可用的窗口内容捕获后端；已停止推流，未降级为桌面区域捕获。'
+              });
+              this.captureChild = null;
+              return;
+            }
             logger.warn('WGC crashed with access violation, auto-downgrading', { from: 'wgc', to: nextBackend, exitCode: code });
             this._emitState('reconnecting', {
               retry: 0,
@@ -1073,32 +1235,45 @@ class StreamPusher {
             });
             this.retryTimer = setTimeout(() => this.start({
               ...(this.lastPayload || {}),
-              captureBackend: nextBackend,
-              sourceCaptureStrategy: 'region'
+              captureBackend: nextBackend
             }, { isRetry: true }), 500);
             return;
           }
 
-          // Any other capture child crash: kill ffmpeg and downgrade to next backend
+          // Keep every app-capture fallback content-based. A desktop-region
+          // fallback would expose occluders and stale window coordinates.
           const isAuxCrash = !isWgcCrash &&
-            ['wgc', 'printwindow', 'windowtrack'].includes(captureBackend) &&
-            !this.autoDowngradedPrintWindow;
+            ['wgc', 'printwindow', 'windowtrack'].includes(captureBackend);
 
           if (isAuxCrash) {
-            this.autoDowngradedPrintWindow = true;
+            this.captureFallbackPendingRunId = runId;
             if (this.child && !this.child.killed) {
               try { this.child.kill('SIGTERM'); } catch (_) {}
             }
-            const nextBackend = 'gdigrab';
-            logger.warn(`${captureBackend} capture child crashed, auto-downgrading to gdigrab`, { from: captureBackend, to: nextBackend, exitCode: code });
+            const nextBackend = nextContentCaptureBackend(captureBackend);
+            if (!nextBackend) {
+              logger.error(`${captureBackend} capture failed; no safe content-capture fallback`, {
+                captureBackend,
+                exitCode: code
+              });
+              this._emitState('error', {
+                message: `${captureBackend} 窗口内容捕获失败；为避免推送桌面或错误位置，已停止推流。`
+              });
+              this.captureChild = null;
+              return;
+            }
+            logger.warn(`${captureBackend} capture child crashed, trying safe content-capture fallback`, {
+              from: captureBackend,
+              to: nextBackend,
+              exitCode: code
+            });
             this._emitState('reconnecting', {
               retry: 0,
-              message: `${captureBackend} 捕获失败，已降级为 gdigrab 桌面捕获`
+              message: `${captureBackend} 窗口捕获失败，正在切换到 ${nextBackend}`
             });
             this.retryTimer = setTimeout(() => this.start({
               ...(this.lastPayload || {}),
-              captureBackend: nextBackend,
-              sourceCaptureStrategy: 'region'
+              captureBackend: nextBackend
             }, { isRetry: true }), 500);
             return;
           }
@@ -1128,6 +1303,30 @@ class StreamPusher {
         }
       });
       this.captureChild.stdout.pipe(unwrapper).pipe(this.child.stdin);
+      // Every auxiliary backend can remain alive while producing zero bytes.
+      // Previously only WGC had a watchdog, so WindowTrack/PrintWindow could
+      // leave FFmpeg blocked on pipe:0 forever and the UI incorrectly showed
+      // "streaming". Treat the first stdout bytes as capture readiness and
+      // move through the safe content-capture chain when they never arrive.
+      this.captureChild.stdout.once('data', (chunk) => {
+        if (runId !== this.runId) return;
+        this._clearCaptureStartupTimer();
+        logger.info(`${captureBackend} produced first frame bytes`, {
+          runId,
+          backend: captureBackend,
+          bytes: chunk.length,
+          targetTitle: captureTitleForLog
+        });
+      });
+      const captureStartupTimeoutMs = captureBackend === 'wgc' ? 5000 : 8000;
+      this.captureStartupTimer = setTimeout(() => {
+        this.captureStartupTimer = null;
+        this._scheduleCaptureFallback(
+          runId,
+          captureBackend,
+          `${captureBackend} 启动后 ${captureStartupTimeoutMs / 1000} 秒内没有输出首帧`
+        );
+      }, captureStartupTimeoutMs);
     } else {
       // gdigrab / screen-capture branch — log the exact ffmpeg args we're
       // launching so the operator can confirm the chosen input source.
@@ -1161,21 +1360,28 @@ class StreamPusher {
       });
     }
 
-    this._emitState('streaming', { input: inputLabel });
-
-    // Mark this push session as "successfully started" so the transient
-    // auto-reconnect handler can compute streamUptimeSec when FFmpeg
-    // eventually dies. Set AFTER _emitState('streaming') so the timestamp
-    // reflects the moment the operator sees "streaming", not the moment
-    // we kicked off spawn().
-    this.lastSuccessfulStartAt = Date.now();
-    // If we got here from a transient auto-reconnect timer (last entry in
-    // history not yet marked recovered), this counts as a successful
-    // recovery.
-    if (this.transientRestartHistory.length > 0) {
-      const last = this.transientRestartHistory[this.transientRestartHistory.length - 1];
-      if (last.recovered === undefined) this._recordTransientResult(true);
-    }
+    // Spawning FFmpeg is not proof that a video frame exists. In particular,
+    // gdigrab can open an RTMP connection while a locked/RDP/driver-affected
+    // desktop yields no frames. Keep the state at "starting" until FFmpeg
+    // reports frame progress, then promote it to streaming below.
+    this._emitState('starting', { input: inputLabel, message: '正在等待采集并编码首帧' });
+    this.ffmpegStartupTimer = setTimeout(() => {
+      this.ffmpegStartupTimer = null;
+      if (runId !== this.runId || this.stopping || !this.child) return;
+      if (useAuxCapture) {
+        this._scheduleCaptureFallback(runId, captureBackend, '捕获进程已有输出，但 FFmpeg 在 12 秒内未编码出视频帧');
+        return;
+      }
+      this.startupFailureRunId = runId;
+      const message = '全屏捕获启动后 12 秒内未编码出视频帧；请确认 Windows 桌面处于解锁状态、未断开远程桌面，并检查显卡驱动。';
+      logger.error('FFmpeg produced no encoded frames before startup timeout', {
+        runId,
+        captureBackend,
+        stderrTail: this.stderrTail.slice(-8)
+      });
+      this._emitState('error', { message });
+      try { this.child.kill('SIGTERM'); } catch (_) {}
+    }, 12000);
 
     this.child.stderr.on('data', (buf) => {
       this.stderrBuffer += buf.toString();
@@ -1197,6 +1403,24 @@ class StreamPusher {
           logger.warn('FFmpeg stderr error line', { line: this.lastErrorLine });
         }
 
+        const frameMatch = /(?:^|\s)frame=\s*([0-9]+)/.exec(line);
+        if (frameMatch && Number(frameMatch[1]) > 0 && this.ffmpegStartupTimer) {
+          this._clearFfmpegStartupTimer();
+          this._clearCaptureStartupTimer();
+          this.lastSuccessfulStartAt = Date.now();
+          this._emitState('streaming', { input: inputLabel });
+          logger.info('FFmpeg encoded first video frame', {
+            runId,
+            frame: Number(frameMatch[1]),
+            captureBackend,
+            encoder
+          });
+          if (this.transientRestartHistory.length > 0) {
+            const last = this.transientRestartHistory[this.transientRestartHistory.length - 1];
+            if (last.recovered === undefined) this._recordTransientResult(true);
+          }
+        }
+
         const fpsMatch = /(?:^|\s)fps=\s*([0-9.]+)/.exec(line);
         const bitrateMatch = /(?:^|\s)bitrate=\s*([0-9.]+)kbits\/s/.exec(line);
         const droppedMatch = /(?:^|\s)drop=\s*([0-9.]+)/.exec(line);
@@ -1213,6 +1437,8 @@ class StreamPusher {
     });
 
     this.child.on('error', (error) => {
+      this._clearFfmpegStartupTimer();
+      this._clearCaptureStartupTimer();
       const hint = process.platform === 'win32'
         ? '（内置 ffmpeg.exe 未找到或无法启动，请重新安装最新版服务端）'
         : '';
@@ -1229,7 +1455,23 @@ class StreamPusher {
     });
 
     this.child.on('exit', (code) => {
+      if (runId !== this.runId) return;
+      this._clearFfmpegStartupTimer();
+      this._clearCaptureStartupTimer();
       this.child = null;
+      if (this.startupFailureRunId === runId) {
+        this.startupFailureRunId = null;
+        if (this.captureChild) {
+          try { this.captureChild.kill('SIGTERM'); } catch (_) {}
+          this.captureChild = null;
+        }
+        return;
+      }
+      if (this.captureFallbackPendingRunId === runId) {
+        this.captureChild = null;
+        logger.info('FFmpeg exited for a scheduled capture-backend fallback', { runId, code });
+        return;
+      }
       if (this.captureChild) {
         try { this.captureChild.kill('SIGTERM'); } catch (_) {}
         this.captureChild = null;
@@ -1287,35 +1529,6 @@ class StreamPusher {
         // scheduled===false means we exhausted the budget or lost
         // lastPayload — fall through so the existing branches surface a
         // real error to the operator.
-      }
-      const shouldFallbackToRegion =
-        code !== 0 &&
-        (payload.captureMode === 'app' || payload.captureMode === 'window') &&
-        windowRegion &&
-        /-title$/.test(windowCaptureMethod) &&
-        isWindowTitleOpenFailure(exitMessage) &&
-        candidatePayload.sourceCaptureStrategy !== 'region';
-      if (shouldFallbackToRegion) {
-        logger.warn('Application window title capture failed, falling back to window region capture', {
-          code,
-          exitMessage,
-          sourceId: payload.sourceId,
-          sourceName: payload.sourceName,
-          windowCaptureMethod,
-          fallbackRegion: windowRegion
-        });
-        this._emitState('reconnecting', {
-          retry: this.restartCount,
-          message: '应用标题捕获失败，已切换到窗口区域捕获'
-        });
-        this.retryTimer = setTimeout(() => this.start({
-          ...(this.lastPayload || {}),
-          sourceCaptureStrategy: 'region',
-          fps: useFps,
-          bitrate: useBitrate,
-          resolution: `${width}x${height}`
-        }, { isRetry: true, titleCandidateIndex }), 800);
-        return;
       }
       const shouldTryNextTitle =
         code !== 0 &&
@@ -1432,17 +1645,18 @@ class StreamPusher {
         !this.autoDowngradedWgc
       ) {
         this.autoDowngradedWgc = true;
-        // Prefer PowerShell PrintWindow over GDIGrab region fallback:
-        // PrintWindow can capture Chromium / UWP / MPO surfaces (which is
-        // exactly the class of windows WGC just failed on), it follows the
-        // window as it moves, and it sees through occluders (the WM_PRINT
-        // message bypasses DWM composition). GDIGrab region is only used
-        // as a last resort when the script is missing.
-        const nextBackend = resolveCaptureScript() ? 'printwindow' : 'gdigrab';
-        const nextScriptPath = nextBackend === 'printwindow' ? resolveCaptureScript() : null;
-        const downgradeMessage = nextBackend === 'printwindow'
-          ? `[wgc] 在此窗口上触发 AccessViolationException，已自动降级为 PowerShell PrintWindow（穿透遮挡、跟随移动）。${exitMessage}`
-          : `[wgc] 在此窗口上触发 AccessViolationException，已自动降级为抓取该窗口所在桌面区域（gdigrab）。${exitMessage}`;
+        const nextBackend = nextContentCaptureBackend('wgc');
+        if (!nextBackend) {
+          logger.error('WGC capture crashed; no safe content-capture fallback', { exitMessage });
+          this._emitState('error', {
+            message: `WGC 窗口内容捕获失败；为避免推送桌面或错误位置，已停止推流。${exitMessage}`
+          });
+          return;
+        }
+        const nextScriptPath = nextBackend === 'windowtrack'
+          ? resolveTrackCaptureScript()
+          : resolveCaptureScript();
+        const downgradeMessage = `[wgc] 捕获失败，正在切换到 ${nextBackend}（仍按窗口内容捕获）。${exitMessage}`;
         logger.error('WGC capture crashed on this window; auto-downgrading', {
           exitMessage,
           nextBackend,
@@ -1453,8 +1667,7 @@ class StreamPusher {
           from: 'wgc',
           to: nextBackend,
           reason: 'WGC AccessViolationException on this window class',
-          nextScriptPath,
-          regionFallback: nextBackend === 'gdigrab' ? 'desktop region of the window rect' : null
+          nextScriptPath
         });
         this._emitState('reconnecting', {
           retry: this.restartCount,
@@ -1462,47 +1675,25 @@ class StreamPusher {
         });
         this.retryTimer = setTimeout(() => this.start({
           ...(this.lastPayload || {}),
-          captureBackend: nextBackend,
-          sourceCaptureStrategy: 'region'
+          captureBackend: nextBackend
         }, { isRetry: true }), 1500);
         return;
       }
-      // PrintWindow script can fail for two reasons we should not loop on:
-      //   1) PowerShell parse error / `CmdletBinding` rejected (BOM in
-      //      .ps1, syntax error). The script exits 1 before ever calling
-      //      PrintWindow.
-      //   2) PrintWindow returned 0 / exception inside the loop.
-      // In both cases we step down to gdigrab region (captures the window
-      // rect via the desktop, follows it via WGC-style poll on every
-      // retry). This is a one-shot downgrade so a fresh "开始推流" still
-      // gets a chance to retry PrintWindow with a fixed script.
+      // Never turn an application capture failure into a desktop crop. That
+      // would make occluders visible and keep streaming stale coordinates.
       const printWindowFailed =
         code !== 0 &&
         /\[printwindow\]/i.test(exitMessage) &&
         !this.autoDowngradedPrintWindow;
       if (printWindowFailed) {
         this.autoDowngradedPrintWindow = true;
-        const nextBackend = 'gdigrab';
-        logger.error('PrintWindow capture failed on this window; auto-downgrading to gdigrab region', {
+        logger.error('PrintWindow capture failed; refusing desktop-region fallback', {
           exitMessage,
-          nextBackend,
           autoDowngradedPrintWindow: this.autoDowngradedPrintWindow
         });
-        logger.warn('printwindow → nextBackend decision', {
-          from: 'printwindow',
-          to: nextBackend,
-          reason: 'PrintWindow script exited non-zero on this window',
-          exitMessage
+        this._emitState('error', {
+          message: `PrintWindow 窗口内容捕获失败；为避免推送桌面或错误位置，已停止推流。${exitMessage}`
         });
-        this._emitState('reconnecting', {
-          retry: this.restartCount,
-          message: `PrintWindow 抓取失败，已自动降级为抓取该窗口所在桌面区域（gdigrab）。${exitMessage}`
-        });
-        this.retryTimer = setTimeout(() => this.start({
-          ...(this.lastPayload || {}),
-          captureBackend: nextBackend,
-          sourceCaptureStrategy: 'region'
-        }, { isRetry: true }), 1500);
         return;
       }
       if (code !== 0 && this.restartCount < 3) {
@@ -1537,6 +1728,9 @@ class StreamPusher {
   }
 
   stop() {
+    this._clearCaptureStartupTimer();
+    this._clearFfmpegStartupTimer();
+    this.startupFailureRunId = null;
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
@@ -1654,6 +1848,9 @@ class StreamPusher {
       ['access_denied',           /\baccess is denied\b|\berror 5\b/i],
       // RTMP socket glitch mid-stream
       ['rtmp_socket_reset',       /connection reset by peer|broken pipe|connection (was )?closed/i],
+      // FFmpeg's tee/flv muxer often reports a server-side RTMP close as a
+      // generic write/trailer I/O failure rather than "connection reset".
+      ['rtmp_write_error',        /av_interleaved_write_frame.*(?:error|failed)|error writing (?:trailer|output)|failed to update header|error closing file.*I\/O error/i],
       // generic pipe errors from auxiliary capture child
       ['aux_pipe_error',          /pipe\s*(:\s*)?\b(error|broken|closed)/i]
     ];

@@ -14,6 +14,8 @@ local-mirror/
 7zr.exe
 *.exe
 *.exe.blockmap
+/build/
+/screenguard-main/.sqlite-deps/node_modules/
 
 # OS files
 .DS_Store
@@ -27,3 +29,14 @@ Thumbs.db
 
 # Debug
 debug.log
+
+# Machine/deployment-specific ScreenGuard configuration. Keep real cloud
+# addresses and credentials outside Git; commit only default/example files.
+screenguard-main/config/local.json
+screenguard-main/config/local-*.json
+screenguard-main/.sqlite-deps/
+
+# Machine/deployment-specific ScreenGuard configuration. Keep real cloud
+# addresses and credentials outside Git; commit only default/example files.
+screenguard-main/config/local.json
+screenguard-main/config/local-*.json

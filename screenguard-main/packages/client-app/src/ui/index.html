@@ -292,6 +292,11 @@
       white-space: pre-wrap;
     }
 
+    /* Keep NDA navigation visible in the default 1200x760 client window. */
+    #stepNda .nda-box {
+      max-height: 155px;
+    }
+
     .camera-wrap {
       margin-top: 10px;
       border: 1px solid var(--stroke);
@@ -426,7 +431,9 @@
         <span>ScreenGuard 客户端</span>
       </div>
       <div class="tb-tools">
+        <button id="checkUpdateBtn" class="tb-help" title="检查软件更新">升</button>
         <button id="exportDiagBtn" class="tb-help" title="导出诊断报告 (Ctrl+Alt+Shift+D)">诊</button>
+        <button id="uploadDiagBtn" class="tb-help" title="上传脱敏诊断日志到云端">传</button>
         <button id="minBtn" class="tb-window" title="最小化">−</button>
         <button id="maxBtn" class="tb-window" title="最大化 / 还原">□</button>
         <button id="closeBtn" class="tb-close">×</button>
@@ -506,7 +513,7 @@
           </div>
           <div class="row">
             <label for="licenseInput">License Key</label>
-            <input id="licenseInput" placeholder="SG-XXXX-XXXX-XXXX" />
+            <input id="licenseInput" value="" placeholder="SG-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" />
           </div>
           <div class="row">
             <label for="deviceInput">设备标识</label>
@@ -536,6 +543,7 @@
           </div>
           <div id="photoHint" class="meta">等待拍照</div>
           <div class="row photo-actions">
+            <button id="backToLoginFromPhotoBtn" class="secondary">返回 License</button>
             <button id="captureBtn" class="warn">拍照确认</button>
             <button id="confirmPhotoBtn" class="good hidden">确认上传</button>
             <button id="retakeBtn" class="secondary hidden">重拍</button>
@@ -649,7 +657,9 @@
       screenStreamActive: false,
       reconnectTimer: null,
       firstFrameTimer: null,
+      liveEdgeTimer: null,
       streamStatsTimer: null,
+      playbackGeneration: 0,
       lastFlvStatsLogAt: 0,
       viewerSlotOccupied: false,
       wasHiddenAt: 0,
@@ -675,6 +685,10 @@
       removeSecurityListener: null
     };
     const LICENSE_STORAGE_KEY = "sg_license_binding_v1";
+    // Older installers exposed this server bootstrap key in the client UI.
+    // It was never an administrator-issued client credential, so do not carry
+    // an automatically saved copy into the new first-login flow.
+    const LEGACY_AUTO_LICENSE_KEYS = new Set(["SG-AUTO-USER-0001"]);
     const clientBridge = window.screenGuardClient;
 
     const $ = (id) => document.getElementById(id);
@@ -723,6 +737,29 @@
       }
     }
 
+    async function uploadDiagnosticReport() {
+      const button = $("uploadDiagBtn");
+      if (!clientBridge?.uploadDiagnosticReport || button.disabled) {
+        addLog("上传失败：客户端桥接未就绪");
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "…";
+      try {
+        addLog("正在生成脱敏诊断包并加密上传，请稍候...");
+        const result = await clientBridge.uploadDiagnosticReport();
+        const sizeMb = (Number(result.size || 0) / 1024 / 1024).toFixed(2);
+        addLog(`诊断日志上传成功，报告编号: ${result.reportId} (${sizeMb}MB)`);
+        window.alert(`诊断日志上传成功\n报告编号：${result.reportId}`);
+      } catch (error) {
+        addLog(`上传诊断日志失败: ${error.message}`);
+        window.alert(`上传诊断日志失败：${error.message}`);
+      } finally {
+        button.disabled = false;
+        button.textContent = "传";
+      }
+    }
+
     function maskLicenseKey(key = "") {
       const val = String(key || "");
       const parts = val.split("-");
@@ -744,6 +781,10 @@
         deviceId,
         updatedAt: value.updatedAt || new Date().toISOString()
       };
+    }
+
+    function isLegacyAutoBinding(binding) {
+      return !!binding && LEGACY_AUTO_LICENSE_KEYS.has(binding.licenseKey);
     }
 
     function readLocalBinding() {
@@ -772,7 +813,12 @@
     }
 
     async function loadPersistentIdentity() {
-      const localBinding = readLocalBinding();
+      let localBinding = readLocalBinding();
+      if (isLegacyAutoBinding(localBinding)) {
+        localStorage.removeItem(LICENSE_STORAGE_KEY);
+        localBinding = null;
+        addLog("已清除旧版本自动预置的 License，请输入管理员分配的新 Key");
+      }
       const uniqueDeviceId = ensureUniqueDeviceId();
       const fallbackDeviceId = localBinding?.deviceId || uniqueDeviceId;
       let persisted = null;
@@ -796,17 +842,27 @@
         resolvedDeviceId = localBinding.deviceId;
       }
       state.deviceId = String(resolvedDeviceId);
-      if (state.deviceId !== persistedDeviceId) {
+      let mainBinding = normalizeSavedBinding(persisted?.licenseBinding);
+      if (isLegacyAutoBinding(mainBinding)) {
+        mainBinding = null;
+      }
+      const matchingMainBinding = mainBinding?.deviceId === state.deviceId ? mainBinding : null;
+      const matchingLocalBinding = localBinding?.deviceId === state.deviceId ? localBinding : null;
+      state.licenseBinding = matchingMainBinding || matchingLocalBinding || null;
+
+      if (state.deviceId !== persistedDeviceId
+          || normalizeSavedBinding(persisted?.licenseBinding)?.licenseKey !== state.licenseBinding?.licenseKey) {
         try {
-          await clientBridge.saveClientState?.({ deviceId: state.deviceId, licenseBinding: persisted?.licenseBinding || null });
+          await clientBridge.saveClientState?.({
+            deviceId: state.deviceId,
+            licenseBinding: state.licenseBinding
+          });
         } catch (_error) { /* ignore */ }
       }
-      const mainBinding = normalizeSavedBinding(persisted?.licenseBinding);
-      state.licenseBinding = mainBinding || localBinding || null;
 
       if (state.licenseBinding) {
         writeLocalBinding(state.licenseBinding);
-        if (!mainBinding) {
+        if (!matchingMainBinding) {
           try {
             await clientBridge.saveLicenseBinding?.(state.licenseBinding);
           } catch (error) {
@@ -891,6 +947,11 @@
     }
 
     function stopPhotoCamera() {
+      if (state.autoConfirmTimer) {
+        clearTimeout(state.autoConfirmTimer);
+        state.autoConfirmTimer = null;
+      }
+      state.photoDataUrl = null;
       // 离开第 4 步时释放摄像头, 避免视频流一直被占用导致第 5 步监看打不开。
       if (state.cameraStream) {
         try {
@@ -912,6 +973,8 @@
       }
       const skipBtn = $("skipPhotoBtn");
       if (skipBtn) skipBtn.classList.add("hidden");
+      $("confirmPhotoBtn")?.classList.add("hidden");
+      $("retakeBtn")?.classList.add("hidden");
     }
 
     function setStep(id) {
@@ -981,13 +1044,21 @@
     }
 
     function formatLicenseInput(value) {
-      const raw = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const raw = String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!raw) return "";
       const normalized = raw.startsWith("SG") ? raw.slice(2) : raw;
+      if (!normalized) return "";
       const blocks = [];
       for (let i = 0; i < normalized.length; i += 4) {
         blocks.push(normalized.slice(i, i + 4));
       }
-      return `SG-${blocks.join("-")}`.replace(/-$/, "");
+      return `SG-${blocks.join("-")}`;
+    }
+
+    function sanitizeLicenseTyping(value) {
+      // Never synthesize a prefix while the user is editing. In particular,
+      // Backspace on an empty input must be a true no-op.
+      return String(value || "").toUpperCase().replace(/[^A-Z0-9-]/g, "");
     }
 
     function isLoopbackHost(host = "") {
@@ -997,6 +1068,13 @@
     function renderRuntimeStatus(runtime) {
       const base = `API: ${runtime.apiBase} · FLV: ${runtime.flvBase}`;
       runtimeSub.className = "sub";
+      if (runtime.endpointLocked) {
+        runtimeSub.className = "sub tone-ok";
+        runtimeSub.textContent = `${base} · 公网固定连接（局域网发现已关闭）`;
+        addLog(`客户端已锁定公网服务地址: ${runtime.serverHost}`);
+        return;
+      }
+
       if (runtime.discovery === "allowed") {
         runtimeSub.className = "sub tone-ok";
         runtimeSub.textContent = `${base} · 已发现并获服务端允许`;
@@ -1341,12 +1419,93 @@
       } catch (error) {
         const code = error.payload?.code || error.message;
         const friendly = FRIENDLY_LOGIN_ERROR[code] || error.payload?.message;
+        // Failed login stays on the License page, including when the server
+        // is temporarily unreachable immediately after a manual unbind.
+        setStep("login");
         $("loginHint").className = "meta tone-danger";
         $("loginHint").textContent = `登录失败：${friendly || code}`;
       }
     }
 
+    async function returnToLicenseFromPhoto() {
+      stopPhotoCamera();
+      if (state.auth?.token) {
+        try {
+          await fetchApi("/api/auth/logout", {
+            method: "POST",
+            body: JSON.stringify({})
+          }, true);
+        } catch (error) {
+          addLog(`返回 License 时释放会话失败: ${error.payload?.code || error.message}`);
+        }
+      }
+      state.auth = null;
+      state.sessionId = null;
+      state.activeSessionId = null;
+      state.sessionLogoutSent = false;
+      try { await clientBridge.clearActiveSession?.(); } catch (_error) { /* ignore */ }
+      renderBindingUI();
+      setStep("login");
+      $("loginHint").className = "meta";
+      $("loginHint").textContent = "已返回登录页面；如需更换 Key，请点击手动解绑。";
+    }
+
+    function scheduleFlvReconnect(reason, delayMs = 5000, generation = state.playbackGeneration) {
+      // Several flv.js/video events can report the same interruption.  The
+      // old implementation overwrote reconnectTimer without cancelling the
+      // previously scheduled callback, so retries accumulated and kept
+      // tearing down a healthy replacement player every few seconds.
+      if (generation !== state.playbackGeneration || state.reconnectTimer) return;
+      addLog(`安排播放重连: ${reason} (${Math.round(delayMs / 1000)}秒后)`);
+      state.reconnectTimer = setTimeout(() => {
+        state.reconnectTimer = null;
+        if (generation !== state.playbackGeneration || state.step !== "viewer") return;
+        startFlvPlayback();
+      }, delayMs);
+    }
+
+    function describeVideoBuffer(player) {
+      try {
+        if (!player?.buffered?.length) return "empty";
+        const index = player.buffered.length - 1;
+        return `${player.buffered.start(index).toFixed(2)}-${player.buffered.end(index).toFixed(2)}`;
+      } catch (_error) {
+        return "unavailable";
+      }
+    }
+
+    function movePlaybackToLiveBuffer(player, generation, reason = "buffer-check") {
+      if (generation !== state.playbackGeneration || !player?.buffered?.length) return false;
+      try {
+        const index = player.buffered.length - 1;
+        const start = player.buffered.start(index);
+        const end = player.buffered.end(index);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false;
+
+        // A viewer may join a publisher that has already been running for
+        // many minutes.  NMS correctly preserves the live FLV timestamps, so
+        // the first buffered range can start at (for example) 873s while a
+        // fresh HTMLVideoElement is still at 0s.  Chromium then waits forever
+        // unless it is explicitly moved into the buffered range.
+        const before = Number(player.currentTime || 0);
+        let target = null;
+        if (before < start - 0.1 || before > end + 0.1) {
+          target = Math.min(end - 0.05, start + 0.05);
+        } else if (end - before > 5) {
+          target = Math.max(start, end - 1);
+        }
+        if (target === null || !Number.isFinite(target) || target < 0) return false;
+        player.currentTime = target;
+        player.play().catch(() => {});
+        addLog(`已跳转到实时画面: ${before.toFixed(2)} -> ${target.toFixed(2)}，缓冲=${start.toFixed(2)}-${end.toFixed(2)} (${reason})`);
+        return true;
+      } catch (_error) {
+        return false;
+      }
+    }
+
     function startFlvPlayback() {
+      const generation = ++state.playbackGeneration;
       const streamUrl = $("streamUrl").value.trim();
       if (!streamUrl) {
         viewerMeta.className = "meta tone-danger";
@@ -1361,17 +1520,25 @@
 
       viewerMeta.className = "meta tone-ok";
       viewerMeta.textContent = "连接状态：检查观看槽位...";
-      fetchApi("/api/stream/viewer-slot", { method: "GET" }, true)
+      // A retry can otherwise query the exclusive slot while its own previous
+      // FLV connection is still active and misreport itself as another device.
+      // Tear down the old player first; the cloud also recognizes the same
+      // authenticated session and permits it to replace its prior connection.
+      stopFlvPlayback({ keepCameraSurveillance: true, keepPlaybackGeneration: true });
+      fetchApi("/api/stream/viewer-lock/acquire", { method: "POST" }, true)
         .then(() => {
+          if (generation !== state.playbackGeneration) return;
           state.viewerSlotOccupied = false;
-          actuallyStartFlvPlayback();
+          actuallyStartFlvPlayback(generation);
         })
         .catch((error) => {
+          if (generation !== state.playbackGeneration) return;
           if (error.payload?.code === "VIEWER_OCCUPIED") {
             state.viewerSlotOccupied = true;
             viewerMeta.className = "meta tone-danger";
-            viewerMeta.textContent = "连接状态：当前已经有设备登录，请退出当前设备";
-            addLog("播放被拒绝：当前已经有其他设备正在观看");
+            viewerMeta.textContent = "连接状态：已有其他终端正在观看，请等待对方退出；5秒后自动检测";
+            addLog("播放被拒绝：观看权由其他终端占用，等待其退出客户端");
+            scheduleFlvReconnect("观看槽位被占用", 5000, generation);
           } else {
             viewerMeta.className = "meta tone-warn";
             viewerMeta.textContent = `连接状态：服务检查失败（${error.payload?.code || error.message || "unknown"}）`;
@@ -1380,9 +1547,10 @@
         });
     }
 
-    function actuallyStartFlvPlayback() {
+    function actuallyStartFlvPlayback(generation = state.playbackGeneration) {
+      if (generation !== state.playbackGeneration) return;
       const streamUrl = $("streamUrl").value.trim();
-      stopFlvPlayback({ keepCameraSurveillance: true });
+      stopFlvPlayback({ keepCameraSurveillance: true, keepPlaybackGeneration: true });
       const token = state.auth?.token || "";
       const finalUrl = `${streamUrl}${streamUrl.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
       const player = $("player");
@@ -1395,8 +1563,15 @@
         hasAudio: false,
         hasVideo: true
       }, {
-        enableStashBuffer: false,
-        stashInitialSize: 128
+        // A small live stash absorbs capture/encoder jitter. With the stash
+        // disabled, a single slow PrintWindow frame makes Chromium enter the
+        // native <video> waiting state and show the center spinner.
+        enableStashBuffer: true,
+        stashInitialSize: 512,
+        lazyLoad: false,
+        autoCleanupSourceBuffer: true,
+        autoCleanupMaxBackwardDuration: 30,
+        autoCleanupMinBackwardDuration: 15
       });
       state.flvPlayer.attachMediaElement(player);
       state.flvPlayer.load();
@@ -1411,9 +1586,18 @@
       if (!state.playerEventBound) {
         const onVideoIssue = (name) => {
           addLog(`播放器事件: ${name}`);
+          if (["waiting", "stalled"].includes(name)) {
+            movePlaybackToLiveBuffer(player, state.playbackGeneration, name);
+          }
         };
-        player.addEventListener("loadedmetadata", () => onVideoIssue("loadedmetadata"));
-        player.addEventListener("loadeddata", () => onVideoIssue("loadeddata"));
+        player.addEventListener("loadedmetadata", () => {
+          onVideoIssue("loadedmetadata");
+          movePlaybackToLiveBuffer(player, state.playbackGeneration, "loadedmetadata");
+        });
+        player.addEventListener("loadeddata", () => {
+          onVideoIssue("loadeddata");
+          movePlaybackToLiveBuffer(player, state.playbackGeneration, "loadeddata");
+        });
         player.addEventListener("playing", () => onVideoIssue("playing"));
         player.addEventListener("waiting", () => onVideoIssue("waiting"));
         player.addEventListener("stalled", () => onVideoIssue("stalled"));
@@ -1434,28 +1618,60 @@
       });
 
       state.flvPlayer.on(flvjs.Events.ERROR, (errorType, errorDetail, errorInfo) => {
+        if (generation !== state.playbackGeneration) return;
         const detail = `${errorType || "unknown"} / ${errorDetail || "unknown"} / ${errorInfo?.code || errorInfo?.msg || ""}`.trim();
         addLog(`FLV错误: ${detail}`);
+        Promise.resolve(clientBridge.logEvent?.({
+          event: "flv_player_error",
+          errorType,
+          errorDetail,
+          errorCode: errorInfo?.code || "",
+          errorMessage: errorInfo?.msg || "",
+          readyState: player.readyState,
+          videoWidth: player.videoWidth || 0,
+          videoHeight: player.videoHeight || 0,
+          currentTime: Number(player.currentTime || 0),
+          buffered: describeVideoBuffer(player)
+        })).catch(() => {});
         const isServerRejection = errorType === "NetworkError" && errorDetail === "HttpError" && errorInfo?.code >= 400 && errorInfo?.code < 500;
         if (isServerRejection) {
-          state.viewerSlotOccupied = true;
+          state.viewerSlotOccupied = false;
           viewerMeta.className = "meta tone-danger";
-          viewerMeta.textContent = "连接状态：当前已经有设备登录，请退出当前设备";
+          viewerMeta.textContent = "连接状态：播放请求被服务器拒绝，请重新登录或检查授权";
           return;
         }
         viewerMeta.className = "meta tone-warn";
         viewerMeta.textContent = "连接状态：画面暂不可用，5秒后自动重连";
-        state.reconnectTimer = setTimeout(() => startFlvPlayback(), 5000);
+        scheduleFlvReconnect(`FLV错误 ${errorDetail || errorType || "unknown"}`, 5000, generation);
       });
 
+      // flv.js normally performs this correction from its progress event,
+      // but Chromium does not consistently emit that event for a long-lived
+      // HTTP-FLV response.  Keep a lightweight guard active so late-joining
+      // viewers and viewers recovering from sleep always enter the live
+      // buffered time range.
+      state.liveEdgeTimer = setInterval(() => {
+        movePlaybackToLiveBuffer(player, generation, "periodic");
+      }, 500);
+
       state.firstFrameTimer = setTimeout(() => {
+        if (generation !== state.playbackGeneration) return;
         if (state.viewerSlotOccupied) return;
         const hasFrame = (player.videoWidth || 0) > 0 && (player.videoHeight || 0) > 0 && player.readyState >= 2;
         if (hasFrame) return;
-        addLog(`首帧超时: readyState=${player.readyState}, size=${player.videoWidth}x${player.videoHeight}, currentTime=${player.currentTime.toFixed(2)}`);
+        const buffered = describeVideoBuffer(player);
+        addLog(`首帧超时: readyState=${player.readyState}, size=${player.videoWidth}x${player.videoHeight}, currentTime=${player.currentTime.toFixed(2)}, buffered=${buffered}`);
+        Promise.resolve(clientBridge.logEvent?.({
+          event: "flv_first_frame_timeout",
+          readyState: player.readyState,
+          videoWidth: player.videoWidth || 0,
+          videoHeight: player.videoHeight || 0,
+          currentTime: Number(player.currentTime || 0),
+          buffered
+        })).catch(() => {});
         viewerMeta.className = "meta tone-danger";
         viewerMeta.textContent = "连接状态：已连流但无可解码画面，5秒后重连";
-        state.reconnectTimer = setTimeout(() => startFlvPlayback(), 5000);
+        scheduleFlvReconnect("首帧超时", 5000, generation);
       }, 8000);
 
       state.streamStatsTimer = setInterval(async () => {
@@ -1470,9 +1686,14 @@
     }
 
     function stopFlvPlayback(options = {}) {
+      if (!options.keepPlaybackGeneration) state.playbackGeneration += 1;
       if (state.firstFrameTimer) {
         clearTimeout(state.firstFrameTimer);
         state.firstFrameTimer = null;
+      }
+      if (state.liveEdgeTimer) {
+        clearInterval(state.liveEdgeTimer);
+        state.liveEdgeTimer = null;
       }
       if (state.streamStatsTimer) {
         clearInterval(state.streamStatsTimer);
@@ -2170,7 +2391,9 @@
 
     function startHeartbeat() {
       if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
-      // Heartbeat every 30s; server treats >90s no-heartbeat as a stale session.
+      // A 10-second heartbeat renews both the login session and the exclusive
+      // viewer lease. The cloud releases the lease after 45 seconds without a
+      // heartbeat, covering power loss, force-kill and network disconnects.
       const tick = async () => {
         if (!state.auth?.token) return;
         try {
@@ -2210,7 +2433,7 @@
       };
       // Fire one immediately so the first slot reservation reflects the live session.
       tick();
-      state.heartbeatTimer = setInterval(tick, 30000);
+      state.heartbeatTimer = setInterval(tick, 10000);
     }
 
     function stopHeartbeat() {
@@ -2465,6 +2688,8 @@
         }
       }
       $("exportDiagBtn").addEventListener("click", () => exportDiagnosticReport());
+      $("uploadDiagBtn").addEventListener("click", () => uploadDiagnosticReport());
+      $("checkUpdateBtn").addEventListener("click", () => clientBridge.checkForUpdates?.());
       window.addEventListener("keydown", (event) => {
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.altKey && String(event.key).toLowerCase() === "d") {
           event.preventDefault();
@@ -2480,10 +2705,11 @@
 
       $("licenseInput").addEventListener("input", (event) => {
         if (event.target.readOnly) return;
-        event.target.value = formatLicenseInput(event.target.value);
+        event.target.value = sanitizeLicenseTyping(event.target.value);
       });
 
       $("loginBtn").addEventListener("click", () => loginAndCreateSession());
+      $("backToLoginFromPhotoBtn").addEventListener("click", () => returnToLicenseFromPhoto());
       $("unbindLicenseBtn").addEventListener("click", async () => {
         await clearBinding();
         $("licenseInput").value = "";
@@ -2606,13 +2832,10 @@
       setStep("hardware");
       await checkHardware();
       addLog("客户端初始化完成");
-      // Plan A：启动自动重连。如果本机有 license binding 且 deviceId 一致，
-      // 自动用持久化的 license 重新 login 拿新 token，再创建新 session。
-      // 成功就直接跳到拍照确认；失败保持登录页等用户手动操作。
-      try {
-        await attemptAutoReconnect();
-      } catch (error) {
-        addLog(`启动自动重连异常: ${error.message}`);
+      // Always begin at hardware check. A saved License is only prefilled on
+      // step 3; the user still explicitly starts each new login/session.
+      if (readSavedBinding()?.deviceId === state.deviceId) {
+        addLog("已加载本机保存的 License，进入步骤3后无需重新输入");
       }
       setInterval(() => {
         if (state.callStartedAt) updateVoiceState("通话中");

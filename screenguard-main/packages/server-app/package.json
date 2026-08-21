@@ -1,6 +1,6 @@
 {
   "name": "@screenguard/server-app",
-  "version": "2.0.0",
+  "version": "2.1.9",
   "private": true,
   "main": "main.js",
   "scripts": {
@@ -49,12 +49,21 @@
     ],
     "extraResources": [
       {
+        "from": "../update-common/update-manager.js",
+        "to": "update/update-manager.js"
+      },
+      {
         "from": "../../config/default.json",
         "to": "config/default.json"
       },
       {
         "from": "../../.local/win32-x64/ffmpeg.exe",
         "to": "ffmpeg/ffmpeg.exe"
+      },
+      {
+        "from": "../../.sqlite-deps/node_modules",
+        "to": "sqlite-runtime/node_modules",
+        "filter": ["**/*"]
       },
       {
         "from": "native/wgc-capture/bin/Release/net8.0/win-x64/publish",
@@ -68,6 +77,10 @@
       {
         "from": "scripts/capture-window.ps1",
         "to": "scripts/capture-window.ps1"
+      },
+      {
+        "from": "scripts/capture-window-track.ps1",
+        "to": "scripts/capture-window-track.ps1"
       },
       {
         "from": "../../scripts/windows/Init-ScreenGuard-Database.ps1",

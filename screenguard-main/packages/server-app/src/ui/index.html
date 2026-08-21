@@ -424,6 +424,8 @@
         </div>
         <div class="row" style="margin-top:0;">
           <button id="exportDiagBtn" class="secondary">导出诊断报告</button>
+          <button id="uploadDiagBtn" class="secondary">上传诊断日志</button>
+          <div class="badge" id="cloudState">云端状态：检测中</div>
           <div class="badge" id="clientState">客户端状态：未知</div>
         </div>
       </div>
@@ -459,7 +461,6 @@
             <option value="wgc">WGC (GPU加速)</option>
             <option value="windowtrack">窗口追踪 (OBS风格)</option>
             <option value="printwindow">PrintWindow (兼容)</option>
-            <option value="gdigrab">GDIGrab (基础)</option>
           </select>
           <button class="secondary" id="refreshSourcesBtn">刷新采集源</button>
         </div>
@@ -581,12 +582,15 @@
       activeSessionId: null,
       targetIps: [],
       persistedTargetIps: [],
-      clientAccessMode: "permanent"
+      clientAccessMode: "permanent",
+      cloudStatus: null,
+      cloudStatusKey: ""
     };
     const serverBridge = window.screenGuardServer;
 
     const $ = (id) => document.getElementById(id);
     const runtimeSub = $("runtimeSub");
+    const cloudState = $("cloudState");
     const clientState = $("clientState");
     const sourceList = $("sourceList");
     const previewVideo = $("previewVideo");
@@ -747,6 +751,92 @@
       return raw;
     }
 
+    function renderCloudStatus(cloud = state.cloudStatus) {
+      if (!cloud?.configured) {
+        cloudState.className = "badge tone-warn";
+        cloudState.textContent = "云端状态：未配置";
+        clientState.className = "badge tone-warn";
+        clientState.textContent = "客户端状态：无法确认";
+        runtimeSub.textContent = "云服务器：未配置 · API：- · 推流：- · 公网播放：-";
+        return;
+      }
+
+      const apiText = cloud.reachable
+        ? `已连接（${Number(cloud.latencyMs || 0)}ms）`
+        : "连接失败";
+      const localStreaming = ["starting", "streaming", "reconnecting"].includes(state.runtime?.state);
+      const remoteStreaming = cloud.stream?.status === "streaming";
+      const viewerCount = Number(cloud.stream?.viewer_count || 0);
+      const viewerLockOccupied = cloud.stream?.viewer_lock?.occupied === true || viewerCount > 0;
+      let streamText = "未开始";
+
+      if (!cloud.reachable) {
+        cloudState.className = "badge tone-danger";
+        cloudState.textContent = "云端状态：连接失败";
+        streamText = "无法确认";
+      } else if (remoteStreaming) {
+        cloudState.className = "badge tone-ok";
+        cloudState.textContent = "云端状态：已收到视频画面";
+        streamText = `已连接（观看 ${viewerCount}）`;
+      } else if (cloud.stream?.status === "starting" || cloud.stream?.publisher_connected) {
+        cloudState.className = "badge tone-warn";
+        cloudState.textContent = "云端状态：已连接但未收到视频帧";
+        const receivedKb = Math.round(Number(cloud.stream?.publisher?.in_bytes || 0) / 1024);
+        streamText = `推流连接已建立，等待有效画面（已收 ${receivedKb}KB）`;
+      } else if (localStreaming && cloud.stream) {
+        cloudState.className = "badge tone-warn";
+        cloudState.textContent = "云端状态：未收到推流";
+        streamText = "本机已推流，云端未收到";
+      } else {
+        cloudState.className = "badge tone-ok";
+        cloudState.textContent = "云端状态：服务器已连接";
+        streamText = cloud.stream ? "未开始" : "等待状态同步";
+      }
+
+      if (!cloud.reachable) {
+        clientState.className = "badge tone-warn";
+        clientState.textContent = "客户端状态：无法确认";
+      } else if (viewerCount > 0) {
+        clientState.className = "badge tone-ok";
+        clientState.textContent = `客户端状态：在线（观看 ${viewerCount}）`;
+      } else if (viewerLockOccupied) {
+        clientState.className = "badge tone-warn";
+        clientState.textContent = "客户端状态：占用中（视频重连）";
+      } else {
+        clientState.className = "badge";
+        clientState.textContent = "客户端状态：无客户端占用";
+      }
+
+      runtimeSub.textContent =
+        `云服务器: ${cloud.host} · API: ${apiText} · 推流: ${streamText} · 公网播放: ${cloud.flvUrl}`;
+    }
+
+    async function refreshCloudStatus() {
+      if (!serverBridge || typeof serverBridge.getCloudStatus !== "function") {
+        state.cloudStatus = { configured: false };
+        renderCloudStatus();
+        return;
+      }
+      const cloud = await serverBridge.getCloudStatus();
+      const statusKey = [
+        cloud.configured ? "configured" : "missing",
+        cloud.reachable ? "reachable" : "offline",
+        cloud.stream?.status || "unknown",
+        cloud.stream?.viewer_lock?.occupied ? "occupied" : "free",
+        Number(cloud.stream?.viewer_count || 0)
+      ].join(":");
+      if (statusKey !== state.cloudStatusKey) {
+        if (cloud.reachable) {
+          addLog(`云服务器连接成功: ${cloud.host}, 推流状态=${cloud.stream?.status || "待同步"}`);
+        } else {
+          addLog(`云服务器连接失败: ${cloud.host || "未配置"}${cloud.error ? ` (${cloud.error})` : ""}`);
+        }
+        state.cloudStatusKey = statusKey;
+      }
+      state.cloudStatus = cloud;
+      renderCloudStatus(cloud);
+    }
+
     async function fetchApi(path, init = {}, withAdmin = false) {
       const apiBase = safeApiBase();
       const headers = new Headers(init.headers || {});
@@ -776,15 +866,28 @@
       // adminSecret to undefined and break every subsequent fetchApi call
       // made with withAdmin=true (header becomes "undefined").
       if (runtime) state.runtime = { ...(state.runtime || {}), ...runtime };
-      const statusTone = runtime.state === "streaming" ? "tone-ok" : runtime.state === "reconnecting" ? "tone-warn" : "tone-danger";
+      const statusTone = runtime.state === "streaming"
+        ? "tone-ok"
+        : ["starting", "reconnecting"].includes(runtime.state)
+          ? "tone-warn"
+          : "tone-danger";
       const startedAt = runtime.startedAt ? new Date(runtime.startedAt).toLocaleTimeString() : "-";
       const errText = runtime.error ? ` | 错误: ${runtime.error}` : "";
+      const outputs = Array.isArray(runtime.streaming?.outputs) ? runtime.streaming.outputs : [];
+      const hasLocalOutput = outputs.some((output) => output?.enabled !== false && output?.type === "local");
+      const hasCloudOutput = outputs.some((output) => output?.enabled !== false && ["rtmp", "srt"].includes(output?.type));
+      const outputText = hasLocalOutput && hasCloudOutput
+        ? "本地+云端"
+        : hasCloudOutput
+          ? "云端"
+          : "本地";
       streamRuntime.className = `metric ${statusTone}`;
       streamRuntime.textContent =
-        `状态: ${runtime.state} | 源: ${runtime.source.mode}/${runtime.source.name || "-"} | ` +
+        `状态: ${runtime.state} | 输出: ${outputText} | 源: ${runtime.source.mode}/${runtime.source.name || "-"} | ` +
         `分辨率: ${runtime.config.resolution} | 帧率: ${runtime.config.fps} | 码率: ${runtime.config.bitrate}kbps | ` +
         `实时FPS: ${runtime.stats.fps || 0} | 实时码率: ${runtime.stats.bitrateKbps || 0}kbps | ` +
         `丢帧: ${runtime.stats.droppedFrames || 0} | 开始时间: ${startedAt}${errText}`;
+      if (state.cloudStatus) renderCloudStatus(state.cloudStatus);
       // "Conversion failed" surfaces as a stopped state with the ffmpeg
       // error attached. Bump the start cooldown so the operator can't slam
       // /api/stream/start during the NodeMediaServer cleanup window.
@@ -904,9 +1007,26 @@
     async function refreshMonitor() {
       const data = await fetchApi("/api/monitor/overview", { method: "GET" }, true);
       const onlineText = data.client.online ? "在线" : "离线";
-      clientState.textContent = `客户端状态：${onlineText}`;
-      monitorSummary.textContent =
-        `状态: ${onlineText} | IP: ${data.client.ip || "-"} | 已观看: ${Math.floor((data.watch.duration_sec || 0) / 60)} 分钟 | 今日登录: ${data.watch.today_login_count}`;
+      // In cloud mode the local SessionLog does not contain remote client
+      // sessions. The header badge is therefore rendered from the cloud's
+      // active HTTP-FLV viewer count in renderCloudStatus(). Keep the local
+      // database value only as a fallback for installations without cloud.
+      if (!state.cloudStatus?.configured) {
+        clientState.className = data.client.online ? "badge tone-ok" : "badge";
+        clientState.textContent = `客户端状态：${onlineText}`;
+        monitorSummary.textContent =
+          `状态: ${onlineText} | IP: ${data.client.ip || "-"} | 已观看: ${Math.floor((data.watch.duration_sec || 0) / 60)} 分钟 | 今日登录: ${data.watch.today_login_count}`;
+      } else if (!state.cloudStatus.reachable) {
+        monitorSummary.textContent = "云端客户端状态：无法确认";
+      } else {
+        const viewerCount = Number(state.cloudStatus.stream?.viewer_count || 0);
+        const viewerLockOccupied = state.cloudStatus.stream?.viewer_lock?.occupied === true || viewerCount > 0;
+        monitorSummary.textContent = viewerCount > 0
+          ? `云端客户端状态：在线 | 有效观看连接: ${viewerCount}`
+          : viewerLockOccupied
+            ? "云端客户端状态：观看权已占用，视频正在重连"
+            : "云端客户端状态：无客户端占用";
+      }
       renderLiveCamera(data.camera_live, data.camera_recordings || []);
       renderSnapshots(data.snapshots || []);
       renderAlerts(data.alerts || []);
@@ -1070,7 +1190,9 @@
       const backendSelect = $("captureBackend");
       if (backendRow) backendRow.style.display = "";
       if (backendSelect) {
-        backendSelect.value = isApp ? "windowtrack" : "auto";
+        // Prefer WGC through auto selection; it captures the window surface
+        // directly and remains correct when the window moves or is occluded.
+        backendSelect.value = "auto";
       }
       previewOverlay.classList.toggle("enabled", isRegion);
       regionBox.style.display = isRegion ? regionBox.style.display : "none";
@@ -1615,6 +1737,25 @@
           window.alert(`导出失败: ${error.message}`);
         }
       });
+      $("uploadDiagBtn").addEventListener("click", async () => {
+        if (!window.confirm("将上传已自动脱敏的服务端日志、推流状态和系统环境信息。不会上传画面、截图、数据库或完整 License。是否继续？")) return;
+        const button = $("uploadDiagBtn");
+        button.disabled = true;
+        button.textContent = "正在生成并上传...";
+        try {
+          addLog("正在生成脱敏诊断包并加密上传，请稍候...");
+          const result = await serverBridge.uploadDiagnosticReport();
+          const sizeMb = (Number(result.size || 0) / 1024 / 1024).toFixed(2);
+          addLog(`诊断日志上传成功，报告编号: ${result.reportId} (${sizeMb}MB)`);
+          window.alert(`上传成功。\n报告编号：${result.reportId}\n技术支持可在云端后台下载，报告将在 7 天后自动删除。`);
+        } catch (error) {
+          addLog(`上传诊断日志失败: ${error.message}`);
+          window.alert(`上传失败：${error.message}`);
+        } finally {
+          button.disabled = false;
+          button.textContent = "上传诊断日志";
+        }
+      });
       $("captureMode").addEventListener("change", () => {
         // Switching capture mode mid-stream is a known footgun: the current
         // ffmpeg is still running with the old mode, so the new start
@@ -1846,9 +1987,7 @@
       if (state.runtime.startupError) {
         throw new Error(`服务端后台启动失败: ${state.runtime.startupError}`);
       }
-      const clientApi = (state.runtime.externalApiBases || [])[0] || safeApiBase();
-      const clientFlv = (state.runtime.externalFlvBases || [])[0] || (state.runtime.flvBase || "http://127.0.0.1:8000");
-      runtimeSub.textContent = `本机控制: ${safeApiBase()} · 客户端访问: ${clientApi} / ${clientFlv}`;
+      runtimeSub.textContent = "云服务器：正在检测连接状态...";
       applyCaptureModeUI();
       // Wait for the server to be reachable before making the first batch
       // of admin calls (initStreamOptions, loadClientAccess, refreshMonitor).
@@ -1860,9 +1999,11 @@
       try { await loadSources(); } catch (e) { addLog("loadSources failed: " + e.message); }
       connectSockets();
       try { await refreshMonitor(); } catch (e) { addLog("refreshMonitor failed: " + e.message); }
+      try { await refreshCloudStatus(); } catch (e) { addLog("refreshCloudStatus failed: " + e.message); }
 
       setInterval(() => refreshRuntime().catch(() => {}), 2000);
       setInterval(() => refreshMonitor().catch(() => {}), 2000);
+      setInterval(() => refreshCloudStatus().catch(() => {}), 5000);
       setInterval(() => {
         if (state.callStartedAt) updateVoiceState("通话中");
       }, 1000);

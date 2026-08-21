@@ -1,0 +1,9 @@
+{
+  "auth": {
+    "jwtSecret": "SG_CLOUD_JWT_SECRET",
+    "adminSecret": "SG_CLOUD_ADMIN_SECRET"
+  },
+  "cloud": {
+    "ingestKey": "SG_CLOUD_INGEST_KEY"
+  }
+}

@@ -19,7 +19,9 @@ class AuthService {
         logger.warn("Play token ip mismatch", { claimIp: normalizedClaimIp, remoteIp: normalizedRemoteIp });
         return { ok: false, reason: "IP_MISMATCH" };
       }
-      if (!isClientIpAllowed(normalizedRemoteIp || normalizedClaimIp)) {
+      const cloudAllowsLicensedClients = config.has("cloud.allowAuthenticatedViewers") &&
+        config.get("cloud.allowAuthenticatedViewers") === true;
+      if (!cloudAllowsLicensedClients && !isClientIpAllowed(normalizedRemoteIp || normalizedClaimIp)) {
         logger.warn("Play token target ip denied", { remoteIp: normalizedRemoteIp, claimIp: normalizedClaimIp });
         return { ok: false, reason: "TARGET_IP_NOT_ALLOWED" };
       }
